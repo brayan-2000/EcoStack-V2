@@ -28,6 +28,8 @@ namespace EcoStack
         [SerializeField, HideInInspector] Transform environmentRoot;
         [SerializeField,HideInInspector] Transform leftArm, rightArm, leftHand, rightHand, leftBoot, rightBoot;
         float walkBlend;
+        float damageFlash, hitFlash, cameraShake, cameraZoom=5.5f;
+        [SerializeField,HideInInspector] Transform objectiveMarker;
         public Transform EnvironmentRoot { get { return environmentRoot; } }
         public void CreateEditableEnvironment() { if (environmentRoot == null) BuildEnvironment(); }
         [SerializeField] Transform player, body, cameraTransform;
@@ -282,6 +284,11 @@ namespace EcoStack
             cameraTransform = cam.transform;
             cameraTransform.position = player.position + new Vector3(0,4,-5.5f);
             cameraTransform.LookAt(player.position+Vector3.up*2+Vector3.forward*2);
+            objectiveMarker=new GameObject("Marcador de objetivo").transform;
+            objectiveMarker.SetParent(transform,false);
+            Transform ring=Shape("Indicador objetivo",PrimitiveType.Cylinder,Vector3.up*.12f,Vector3.one*.72f,new Color(1,.78f,.12f),objectiveMarker);
+            ring.localScale=new Vector3(.72f,.025f,.72f);
+            Shape("Flecha objetivo",PrimitiveType.Cube,Vector3.up*1.4f,new Vector3(.08f,.55f,.08f),new Color(1,.78f,.12f),objectiveMarker);
             for (int i = 0; i < 40; i++)
             {
                 int kind = i % 4;
@@ -352,6 +359,7 @@ namespace EcoStack
             if (input.sqrMagnitude>.01f)
                 body.rotation = Quaternion.Slerp(body.rotation,Quaternion.LookRotation(new Vector3(input.x,0,input.y)),12*delta);
             AnimateRescuer(input,delta);
+            UpdateObjectiveMarker();
             if (player.position.y < -8)
             {
                 controller.enabled=false;
@@ -447,11 +455,52 @@ namespace EcoStack
                 body.localPosition=Vector3.up*(Mathf.Abs(step)*.025f*walkBlend);
         }
 
+        void UpdateObjectiveMarker()
+        {
+            if(objectiveMarker==null) return;
+            Transform target=null;
+            if(sessionRescues<8)
+            {
+                float nearest=float.MaxValue;
+                foreach(Animal animal in animals)
+                {
+                    if(animal.carried || animal.respawnAt>0 || !animal.view.gameObject.activeInHierarchy) continue;
+                    float distance=Vector3.Distance(player.position,animal.view.position);
+                    if(distance<nearest) { nearest=distance; target=animal.view; }
+                }
+            }
+            if(sessionRescues>=8)
+            {
+                foreach(Enemy enemy in enemies)
+                    if(enemy.kind==3 && !enemy.dead) { target=enemy.view; break; }
+            }
+            if(bossDefeated || sessionRescues>=8)
+                if(target==null) target=collectionPads[0];
+            if(target!=null)
+            {
+                objectiveMarker.gameObject.SetActive(!InSanctuary);
+                objectiveMarker.position=target.position+Vector3.up*(target==collectionPads[0]?3:4);
+                objectiveMarker.Rotate(0,90*Time.deltaTime,0,Space.World);
+            }
+        }
+
         void LateUpdate()
         {
             if (cameraTransform==null || SimulationStopped) return;
             float rise=stack.Count*.3f;
-            cameraTransform.position=Vector3.Lerp(cameraTransform.position,player.position+cameraOffset+new Vector3(0,rise,-rise),8*Time.deltaTime);
+            float zoom=0;
+#if ENABLE_INPUT_SYSTEM
+            if(Mouse.current!=null) zoom=Mouse.current.scroll.ReadValue().y*.0015f;
+#else
+            zoom=Input.mouseScrollDelta.y*.15f;
+#endif
+            cameraZoom=Mathf.Clamp(cameraZoom-zoom,4f,8f);
+            Vector3 targetOffset=cameraOffset;
+            if(targetOffset.sqrMagnitude>.001f) targetOffset=targetOffset.normalized*cameraZoom;
+            cameraShake=Mathf.Lerp(cameraShake,0,10*Time.deltaTime);
+            float shakeX=Mathf.Sin(gameTime*37)*cameraShake;
+            float shakeY=Mathf.Cos(gameTime*31)*cameraShake;
+            cameraTransform.position=Vector3.Lerp(cameraTransform.position,player.position+targetOffset+new Vector3(shakeX,rise+shakeY,-rise),8*Time.deltaTime);
             cameraTransform.LookAt(player.position+cameraAimOffset);
             if(!dynamicAmbience) return;
             Camera camera = cameraTransform.GetComponent<Camera>();

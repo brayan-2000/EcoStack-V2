@@ -17,6 +17,9 @@ namespace EcoStack
             public float attackAt, fireAt, stunUntil;
             public bool warning, dead;
             public Transform warningLight;
+            public Vector3 lastSeen;
+            public float alertUntil, patrolUntil;
+            public int patrolSide;
         }
         class Bolt
         {
@@ -160,6 +163,7 @@ namespace EcoStack
                 Launch(muzzle.position,(aimPoint-muzzle.position).normalized*42,damage,false);
                 Pulse(muzzle.position,Color.cyan,.24f);
                 audioSource.PlayOneShot(shotSound,.12f);
+                cameraShake=Mathf.Max(cameraShake,weapon==0?.16f:.08f);
             }
         }
 
@@ -190,6 +194,8 @@ namespace EcoStack
         void TickCombat(float dt)
         {
             energy=Mathf.Min(100,energy+12*dt);
+            damageFlash=Mathf.Lerp(damageFlash,0,8*dt);
+            hitFlash=Mathf.Lerp(hitFlash,0,10*dt);
             if(InSanctuary)
             {
                 if(!checkpoint) { checkpoint=true; Notify("Punto de control activado. Aquí recuperas vida y puedes comprar mejoras."); }
@@ -203,7 +209,7 @@ namespace EcoStack
                 if(e.dead) continue;
                 if(e.stunUntil>gameTime) continue;
                 float range=Vector3.Distance(player.position,e.view.position);
-                if(InSanctuary || range>30)
+                if(InSanctuary)
                 {
                     e.warning=false; e.warningLight.gameObject.SetActive(false);
                     if(e.kind<2) MoveEnemy(e,e.home,2,dt);
@@ -212,13 +218,31 @@ namespace EcoStack
                 Vector3 target=player.position+Vector3.up;
                 Vector3 facing=target-e.view.position; facing.y=0;
                 if(facing.sqrMagnitude>.001f) e.view.rotation=Quaternion.LookRotation(-facing);
-                if(e.kind==0 && range>1.25f) MoveEnemy(e,player.position,2.8f,dt);
+                bool canSee=range<22 && VisibleFrom(e.view.position+Vector3.up,player.position+Vector3.up);
+                if(canSee) { e.lastSeen=player.position; e.alertUntil=gameTime+5; }
+                bool alert=e.alertUntil>gameTime;
+                if(!alert)
+                {
+                    if(e.kind<2)
+                    {
+                        if(gameTime>=e.patrolUntil)
+                        {
+                            e.patrolSide=-e.patrolSide;
+                            if(e.patrolSide==0) e.patrolSide=1;
+                            e.patrolUntil=gameTime+4;
+                        }
+                        Vector3 patrol=e.home+new Vector3(e.patrolSide*4.5f,0,Mathf.Sin(gameTime*.35f+e.home.z)*2);
+                        MoveEnemy(e,patrol,1.4f,dt);
+                    }
+                    continue;
+                }
+                if(e.kind==0 && range>1.25f) MoveEnemy(e,e.lastSeen,2.8f,dt);
                 if(e.kind==1)
                 {
-                    if(range>10) MoveEnemy(e,player.position,3.2f,dt);
+                    if(range>10) MoveEnemy(e,e.lastSeen,3.2f,dt);
                     Vector3 p=e.view.position; p.y=e.home.y+Mathf.Sin(gameTime*2+e.home.z)*.35f; e.view.position=p;
                 }
-                if(e.kind==3 && range>9) MoveEnemy(e,player.position,1.5f,dt);
+                if(e.kind==3 && range>9) MoveEnemy(e,e.lastSeen,1.5f,dt);
                 if(range<(e.kind==3?3.1f:1.7f) && e.kind!=1) TakeDamage(e.kind==3?30:18,"Golpe de robot");
                 float attackRange=e.kind==0?8:25;
                 if(range<attackRange && gameTime>=e.attackAt && !e.warning && VisibleFrom(e.view.position,target))
@@ -308,6 +332,8 @@ namespace EcoStack
         {
             if(e.dead) return;
             e.health=Mathf.Max(0,e.health-amount);
+            hitFlash=.75f;
+            cameraShake=Mathf.Max(cameraShake,.12f);
             if(e.health>0) return;
             e.dead=true; e.view.gameObject.SetActive(false); destroyed++;
             data.coins+=e.kind==3?100:12;
@@ -325,6 +351,8 @@ namespace EcoStack
         {
             if(defeated || InSanctuary || gameTime<damageUntil || gameTime<dashUntil) return;
             damageUntil=gameTime+.85f;
+            damageFlash=1;
+            cameraShake=.28f;
             audioSource.PlayOneShot(hitSound,.2f);
             if(data.shields>0) { data.shields--; Notify("Escudo consumido: impacto bloqueado."); Save(); return; }
             amount=Mathf.RoundToInt(amount*(difficulty==0?.65f:difficulty==2?1.35f:1));

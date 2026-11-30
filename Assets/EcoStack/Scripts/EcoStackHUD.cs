@@ -255,6 +255,27 @@ namespace EcoStack
                 GUILayout.EndArea();
             }
 
+            if(damageFlash>.05f)
+            {
+                GUI.color=new Color(.9f,.08f,.08f,damageFlash*.38f);
+                GUI.DrawTexture(new Rect(0,0,Screen.width/scale,Screen.height/scale),Texture2D.whiteTexture);
+                GUI.color=Color.white;
+            }
+            if(hitFlash>.05f && cameraTransform!=null)
+            {
+                Vector3 aim=cameraTransform.GetComponent<Camera>().WorldToScreenPoint(aimPoint);
+                if(aim.z>0)
+                {
+                    float x=aim.x/scale, y=(Screen.height-aim.y)/scale;
+                    GUI.color=new Color(1,.85f,.2f,Mathf.Clamp01(hitFlash));
+                    GUI.DrawTexture(new Rect(x-16,y-2,12,4),Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(x+4,y-2,12,4),Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(x-2,y-16,4,12),Texture2D.whiteTexture);
+                    GUI.DrawTexture(new Rect(x-2,y+4,4,12),Texture2D.whiteTexture);
+                    GUI.color=Color.white;
+                }
+            }
+
             GUI.matrix = oldMatrix;
             GUI.color = Color.white;
         }
