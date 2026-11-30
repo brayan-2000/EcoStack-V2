@@ -37,9 +37,12 @@ namespace EcoStack
         SaveData data;
         float verticalSpeed, damageUntil, pickupAfter, saveTimer, gameTime;
         bool paused, confirmReset;
+        int pendingRebind=-1, optionsTab;
         string message = "Recoge animales en la fábrica y cruza la puerta verde.";
+        string rebindMessage = "";
         float messageUntil = 10;
         AudioSource audioSource;
+        AudioSource musicAudioSource;
         AudioClip pickupSound, deliverySound, hitSound;
         GUIStyle heading, text, button;
 
@@ -52,6 +55,21 @@ namespace EcoStack
             public int shields;
             public int weaponLevel;
             public bool missionCompleted;
+            public int optionsVersion;
+            public float musicVolume;
+            public float effectsVolume;
+            public float aimAssist;
+            public bool fullscreen;
+            public int forwardBinding;
+            public int backBinding;
+            public int leftBinding;
+            public int rightBinding;
+            public int jumpBinding;
+            public int reloadBinding;
+            public int dashBinding;
+            public int pulseBinding;
+            public int weaponOneBinding;
+            public int weaponTwoBinding;
             public int[] rescued = new int[4];
             public float[] pending = new float[4];
         }
@@ -73,6 +91,29 @@ namespace EcoStack
         int Capacity { get { return 3 + data.capacityLevel; } }
         bool InSanctuary { get { return player.position.z > sanctuaryEntryZ; } }
 
+        public static int UpgradeLimit(int type)
+        {
+            if (type == 2 || type == 3) return 3;
+            if (type == 0 || type == 1) return 5;
+            throw new ArgumentOutOfRangeException("type");
+        }
+
+        public static int UpgradePrice(int type, int level)
+        {
+            if (level < 0 || level >= UpgradeLimit(type)) throw new ArgumentOutOfRangeException("level");
+            return type == 2 ? 30 : (level + 1) * (type == 3 ? 60 : 40);
+        }
+
+        public static int WeaponDamage(int weapon, int weaponLevel)
+        {
+            return (weapon == 0 ? 32 : 18) + Mathf.Clamp(weaponLevel, 0, 3) * 6;
+        }
+
+        public static float AimAssistTolerance(float enemyRadius, float amount)
+        {
+            return Mathf.Max(0, enemyRadius) + Mathf.Clamp01(amount) * .5f;
+        }
+
         [SerializeField] bool dynamicAmbience=true;
         public void ApplyDefaultLighting()
         {
@@ -87,41 +128,38 @@ namespace EcoStack
 
         void Start()
         {
-            ResetRuntimeHierarchy();
             surfaces.Clear();
             materialCache.Clear();
             materials.Clear();
             domeMeshes.Clear();
             Load();
-            BuildWorld();
+            Screen.fullScreen = data.fullscreen;
+            bool editableSceneReady = actorsPrepared &&
+                environmentRoot != null &&
+                actorRoot != null &&
+                player != null &&
+                body != null &&
+                cameraTransform != null &&
+                controller != null &&
+                gun != null &&
+                muzzle != null;
+            if (!editableSceneReady)
+            {
+                actorsPrepared = false;
+                BuildWorld();
+                StartCombat();
+                CreateActorMarkers();
+                actorsPrepared = true;
+            }
+            ReadEditableActors();
             ConfigureBackgroundMusic();
             audioSource = gameObject.AddComponent<AudioSource>();
             pickupSound = Tone(660, .09f);
             deliverySound = Tone(880, .22f);
             hitSound = Tone(140, .18f);
-            audioSource.volume=soundVolume;
+            audioSource.volume=data.effectsVolume;
             shotSound=Tone(420,.06f); blastSound=Tone(70,.3f);
-            StartCombat();
-            if(!actorsPrepared) { CreateActorMarkers(); actorsPrepared=true; }
-            ReadEditableActors();
             Physics.SyncTransforms();
-        }
-
-        void ResetRuntimeHierarchy()
-        {
-            for(int i=transform.childCount-1;i>=0;i--)
-            {
-                Transform child=transform.GetChild(i);
-                if(child.name!="Musica de fondo")
-                    Destroy(child.gameObject);
-            }
-            actorsPrepared=false;
-            actorRoot=null;
-            environmentRoot=null;
-            player=null;
-            body=null;
-            cameraTransform=null;
-            controller=null;
         }
 
         void ConfigureBackgroundMusic()
@@ -139,7 +177,8 @@ namespace EcoStack
             }
             source.clip=music;
             source.loop=true;
-            source.volume=.7f;
+            source.volume=data.musicVolume;
+            musicAudioSource=source;
             if(music!=null && !source.isPlaying) source.Play();
         }
 
@@ -311,18 +350,18 @@ namespace EcoStack
 #if ENABLE_INPUT_SYSTEM
             Keyboard keys = Keyboard.current;
             if (keys == null) return direction;
-            if (keys.wKey.isPressed || keys.upArrowKey.isPressed) direction.y++;
-            if (keys.sKey.isPressed || keys.downArrowKey.isPressed) direction.y--;
-            if (keys.dKey.isPressed || keys.rightArrowKey.isPressed) direction.x++;
-            if (keys.aKey.isPressed || keys.leftArrowKey.isPressed) direction.x--;
-            jump = keys.spaceKey.wasPressedThisFrame;
+            if (keys[(Key)data.forwardBinding].isPressed || keys.upArrowKey.isPressed) direction.y++;
+            if (keys[(Key)data.backBinding].isPressed || keys.downArrowKey.isPressed) direction.y--;
+            if (keys[(Key)data.rightBinding].isPressed || keys.rightArrowKey.isPressed) direction.x++;
+            if (keys[(Key)data.leftBinding].isPressed || keys.leftArrowKey.isPressed) direction.x--;
+            jump = keys[(Key)data.jumpBinding].wasPressedThisFrame;
             pause = keys.escapeKey.wasPressedThisFrame;
 #else
-            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) direction.y++;
-            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) direction.y--;
-            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) direction.x++;
-            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) direction.x--;
-            jump = Input.GetKeyDown(KeyCode.Space);
+            if (Input.GetKey((KeyCode)data.forwardBinding) || Input.GetKey(KeyCode.UpArrow)) direction.y++;
+            if (Input.GetKey((KeyCode)data.backBinding) || Input.GetKey(KeyCode.DownArrow)) direction.y--;
+            if (Input.GetKey((KeyCode)data.rightBinding) || Input.GetKey(KeyCode.RightArrow)) direction.x++;
+            if (Input.GetKey((KeyCode)data.leftBinding) || Input.GetKey(KeyCode.LeftArrow)) direction.x--;
+            jump = Input.GetKeyDown((KeyCode)data.jumpBinding);
             pause = Input.GetKeyDown(KeyCode.Escape);
 #endif
             return Vector2.ClampMagnitude(direction,1);
@@ -330,6 +369,7 @@ namespace EcoStack
 
         void Update()
         {
+            if(pendingRebind>=0) { CaptureBinding(); return; }
             bool jump, pause;
             Vector2 input = Movement(out jump,out pause);
             if (pause && !briefing && !defeated && !victoryScreen) { paused = !paused; confirmReset = false; }
@@ -459,7 +499,9 @@ namespace EcoStack
         {
             if(objectiveMarker==null) return;
             Transform target=null;
-            if(sessionRescues<8)
+            if(stack.Count>0)
+                target=collectionPads[0];
+            else if(sessionRescues<8)
             {
                 float nearest=float.MaxValue;
                 foreach(Animal animal in animals)
@@ -472,16 +514,14 @@ namespace EcoStack
             if(sessionRescues>=8)
             {
                 foreach(Enemy enemy in enemies)
-                    if(enemy.kind==3 && !enemy.dead) { target=enemy.view; break; }
+                    if(!bossDefeated && enemy.kind==3 && !enemy.dead) { target=enemy.view; break; }
             }
-            if(bossDefeated || sessionRescues>=8)
-                if(target==null) target=collectionPads[0];
-            if(target!=null)
-            {
-                objectiveMarker.gameObject.SetActive(!InSanctuary);
-                objectiveMarker.position=target.position+Vector3.up*(target==collectionPads[0]?3:4);
-                objectiveMarker.Rotate(0,90*Time.deltaTime,0,Space.World);
-            }
+            if((bossDefeated || sessionRescues>=8) && target==null)
+                target=collectionPads[0];
+            if(target==null) { objectiveMarker.gameObject.SetActive(false); return; }
+            objectiveMarker.gameObject.SetActive(!InSanctuary);
+            objectiveMarker.position=target.position+Vector3.up*(target==collectionPads[0]?3:4);
+            objectiveMarker.Rotate(0,90*Time.deltaTime,0,Space.World);
         }
 
         void LateUpdate()
@@ -555,23 +595,42 @@ namespace EcoStack
         void Buy(int type)
         {
             if (!InSanctuary || paused) return;
-            int level=type==0 ? data.capacityLevel : data.speedLevel;
-            if (type<2 && level>=5) return;
-            if (type==2 && data.shields>=3) return;
-            int price=type==2 ? 30 : (level+1)*40;
+            int level=type==0 ? data.capacityLevel :
+                type==1 ? data.speedLevel :
+                type==3 ? data.weaponLevel : data.shields;
+            if (level>=UpgradeLimit(type)) return;
+            int price=UpgradePrice(type,level);
             if (data.coins<price) { Notify("Faltan Eco-Coins. Recógelas en los recintos."); return; }
             data.coins-=price;
             if (type==0) data.capacityLevel++;
             else if (type==1) data.speedLevel++;
-            else data.shields++;
-            Notify("Mejora comprada.");
+            else if (type==2) data.shields++;
+            else data.weaponLevel++;
+            Notify(type==2 ? "Escudo añadido." : "Mejora comprada.");
             Save();
         }
 
         void OnGUI() { CombatGUI(); }
         void ResetProgress()
         {
-            data = new SaveData();
+            data = new SaveData
+            {
+                optionsVersion = 2,
+                musicVolume = data.musicVolume,
+                effectsVolume = data.effectsVolume,
+                aimAssist = data.aimAssist,
+                fullscreen = data.fullscreen,
+                forwardBinding = data.forwardBinding,
+                backBinding = data.backBinding,
+                leftBinding = data.leftBinding,
+                rightBinding = data.rightBinding,
+                jumpBinding = data.jumpBinding,
+                reloadBinding = data.reloadBinding,
+                dashBinding = data.dashBinding,
+                pulseBinding = data.pulseBinding,
+                weaponOneBinding = data.weaponOneBinding,
+                weaponTwoBinding = data.weaponTwoBinding
+            };
             stack.Clear();
             foreach (Animal animal in animals)
             {
@@ -600,6 +659,28 @@ namespace EcoStack
             try { data=JsonUtility.FromJson<SaveData>(PlayerPrefs.GetString(SaveKey,"")); }
             catch (Exception) { data=null; }
             if (data==null) data=new SaveData();
+            if (data.optionsVersion < 1)
+            {
+                data.musicVolume=.7f;
+                data.effectsVolume=.65f;
+                data.aimAssist=.5f;
+                data.fullscreen=Screen.fullScreen;
+            }
+            if (data.optionsVersion < 2) SetDefaultBindings(data);
+            data.optionsVersion=2;
+            data.musicVolume=ClampPreference(data.musicVolume,.7f);
+            data.effectsVolume=ClampPreference(data.effectsVolume,.65f);
+            data.aimAssist=ClampPreference(data.aimAssist,.5f);
+            data.forwardBinding=SanitizeBinding(data.forwardBinding,0);
+            data.backBinding=SanitizeBinding(data.backBinding,1);
+            data.leftBinding=SanitizeBinding(data.leftBinding,2);
+            data.rightBinding=SanitizeBinding(data.rightBinding,3);
+            data.jumpBinding=SanitizeBinding(data.jumpBinding,4);
+            data.reloadBinding=SanitizeBinding(data.reloadBinding,5);
+            data.dashBinding=SanitizeBinding(data.dashBinding,6);
+            data.pulseBinding=SanitizeBinding(data.pulseBinding,7);
+            data.weaponOneBinding=SanitizeBinding(data.weaponOneBinding,8);
+            data.weaponTwoBinding=SanitizeBinding(data.weaponTwoBinding,9);
             if (data.rescued==null || data.rescued.Length!=4) data.rescued=new int[4];
             if (data.pending==null || data.pending.Length!=4) data.pending=new float[4];
             data.coins=Mathf.Clamp(data.coins,0,100000000);
@@ -614,11 +695,69 @@ namespace EcoStack
                 data.pending[k]=Mathf.Clamp(data.pending[k],0,1000000);
             }
         }
+        static void SetDefaultBindings(SaveData target)
+        {
+#if ENABLE_INPUT_SYSTEM
+            target.forwardBinding=(int)Key.W;
+            target.backBinding=(int)Key.S;
+            target.leftBinding=(int)Key.A;
+            target.rightBinding=(int)Key.D;
+            target.jumpBinding=(int)Key.Space;
+            target.reloadBinding=(int)Key.R;
+            target.dashBinding=(int)Key.LeftShift;
+            target.pulseBinding=(int)Key.Q;
+            target.weaponOneBinding=(int)Key.Digit1;
+            target.weaponTwoBinding=(int)Key.Digit2;
+#else
+            target.forwardBinding=(int)KeyCode.W;
+            target.backBinding=(int)KeyCode.S;
+            target.leftBinding=(int)KeyCode.A;
+            target.rightBinding=(int)KeyCode.D;
+            target.jumpBinding=(int)KeyCode.Space;
+            target.reloadBinding=(int)KeyCode.R;
+            target.dashBinding=(int)KeyCode.LeftShift;
+            target.pulseBinding=(int)KeyCode.Q;
+            target.weaponOneBinding=(int)KeyCode.Alpha1;
+            target.weaponTwoBinding=(int)KeyCode.Alpha2;
+#endif
+        }
+        static int SanitizeBinding(int value,int control)
+        {
+            if (IsValidBinding(value)) return value;
+            SaveData defaults=new SaveData();
+            SetDefaultBindings(defaults);
+            switch(control)
+            {
+                case 0: return defaults.forwardBinding;
+                case 1: return defaults.backBinding;
+                case 2: return defaults.leftBinding;
+                case 3: return defaults.rightBinding;
+                case 4: return defaults.jumpBinding;
+                case 5: return defaults.reloadBinding;
+                case 6: return defaults.dashBinding;
+                case 7: return defaults.pulseBinding;
+                case 8: return defaults.weaponOneBinding;
+                default: return defaults.weaponTwoBinding;
+            }
+        }
+        static bool IsValidBinding(int value)
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (Key)value!=Key.None && Enum.IsDefined(typeof(Key),(Key)value);
+#else
+            return Enum.IsDefined(typeof(KeyCode),(KeyCode)value);
+#endif
+        }
         void Save()
         {
             if (data==null) return;
+            data.optionsVersion=2;
             PlayerPrefs.SetString(SaveKey,JsonUtility.ToJson(data));
             PlayerPrefs.Save(); saveTimer=0;
+        }
+        static float ClampPreference(float value,float fallback)
+        {
+            return float.IsNaN(value) || float.IsInfinity(value) ? fallback : Mathf.Clamp01(value);
         }
         AudioClip Tone(float frequency,float duration)
         {

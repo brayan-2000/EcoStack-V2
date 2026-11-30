@@ -8,6 +8,11 @@ namespace EcoStack
 {
     public partial class EcoStackGame
     {
+        static readonly KeyCode[] LegacySpecialBindings = {
+            KeyCode.Space, KeyCode.LeftShift, KeyCode.RightShift, KeyCode.Tab, KeyCode.Return,
+            KeyCode.UpArrow, KeyCode.DownArrow, KeyCode.LeftArrow, KeyCode.RightArrow
+        };
+
         class Enemy
         {
             public Transform view;
@@ -37,11 +42,13 @@ namespace EcoStack
         readonly List<Enemy> enemies = new List<Enemy>();
         readonly List<Bolt> bolts = new List<Bolt>();
         readonly List<Flash> flashes = new List<Flash>();
+        readonly Stack<Bolt> boltPool = new Stack<Bolt>();
+        readonly Stack<Flash> flashPool = new Stack<Flash>();
+        readonly RaycastHit[] raycastHits = new RaycastHit[64];
         readonly List<Transform> medicalPickups = new List<Transform>();
         float health=100, energy=100, nextShot, reloadAt, nextDash, dashUntil;
         [SerializeField, Range(0,2)] int difficulty=1;
         bool briefing=true;
-        float soundVolume=.65f;
         int weapon, sessionRescues, destroyed;
         int[] ammunition = {12,24};
         bool defeated, victoryScreen, bossDefeated, checkpoint, missionAwarded;
@@ -112,16 +119,17 @@ namespace EcoStack
             }
             if(Keyboard.current!=null)
             {
-                reload=Keyboard.current.rKey.wasPressedThisFrame;
-                dash=Keyboard.current.leftShiftKey.wasPressedThisFrame;
-                one=Keyboard.current.digit1Key.wasPressedThisFrame;
-                two=Keyboard.current.digit2Key.wasPressedThisFrame;
-                emp |= Keyboard.current.qKey.wasPressedThisFrame;
+                reload=Keyboard.current[(Key)data.reloadBinding].wasPressedThisFrame;
+                dash=Keyboard.current[(Key)data.dashBinding].wasPressedThisFrame;
+                one=Keyboard.current[(Key)data.weaponOneBinding].wasPressedThisFrame;
+                two=Keyboard.current[(Key)data.weaponTwoBinding].wasPressedThisFrame;
+                emp |= Keyboard.current[(Key)data.pulseBinding].wasPressedThisFrame;
             }
 #else
-            pointer=Input.mousePosition; fire=Input.GetMouseButton(0); emp=Input.GetMouseButtonDown(1)||Input.GetKeyDown(KeyCode.Q);
-            reload=Input.GetKeyDown(KeyCode.R); dash=Input.GetKeyDown(KeyCode.LeftShift);
-            one=Input.GetKeyDown(KeyCode.Alpha1); two=Input.GetKeyDown(KeyCode.Alpha2);
+            pointer=Input.mousePosition; fire=Input.GetMouseButton(0); emp=Input.GetMouseButtonDown(1);
+            reload=Input.GetKeyDown((KeyCode)data.reloadBinding); dash=Input.GetKeyDown((KeyCode)data.dashBinding);
+            emp |= Input.GetKeyDown((KeyCode)data.pulseBinding);
+            one=Input.GetKeyDown((KeyCode)data.weaponOneBinding); two=Input.GetKeyDown((KeyCode)data.weaponTwoBinding);
 #endif
             if(one||two) { int choice=two?1:0; if(choice!=weapon) { weapon=choice; reloadAt=0; } }
             Ray ray=cameraTransform.GetComponent<Camera>().ScreenPointToRay(pointer);
@@ -136,7 +144,7 @@ namespace EcoStack
                 Vector3 relative=e.view.position-ray.origin;
                 float along=Vector3.Dot(relative,ray.direction);
                 float error=Vector3.Distance(e.view.position,ray.GetPoint(along));
-                if(along>0 && along<best && error<e.radius+.25f) { best=along; aimPoint=e.view.position; }
+                if(along>0 && along<best && error<AimAssistTolerance(e.radius,data.aimAssist)) { best=along; aimPoint=e.view.position; }
             }
             gun.localScale=Vector3.Scale(gunBaseScale,new Vector3(1,1,weapon==0?1:1.55f));
             Vector3 gunDirection=aimPoint-gun.position;
@@ -159,7 +167,7 @@ namespace EcoStack
                 if(ammunition[weapon]==0) { reloadAt=gameTime+1.4f; return; }
                 ammunition[weapon]--;
                 nextShot=gameTime+(weapon==0?.32f:.11f);
-                int damage=(weapon==0?32:18)+data.weaponLevel*6;
+                int damage=WeaponDamage(weapon,data.weaponLevel);
                 Launch(muzzle.position,(aimPoint-muzzle.position).normalized*42,damage,false);
                 Pulse(muzzle.position,Color.cyan,.24f);
                 audioSource.PlayOneShot(shotSound,.12f);
@@ -167,12 +175,103 @@ namespace EcoStack
             }
         }
 
+        void BeginRebind(int binding)
+        {
+            pendingRebind=binding;
+            rebindMessage="Presiona una tecla. Escape cancela.";
+        }
+
+        void CaptureBinding()
+        {
+#if ENABLE_INPUT_SYSTEM
+            Keyboard keyboard=Keyboard.current;
+            if(keyboard==null) return;
+            if(keyboard.escapeKey.wasPressedThisFrame) { pendingRebind=-1; rebindMessage=""; return; }
+            foreach(var keyControl in keyboard.allKeys)
+            {
+                if(!keyControl.wasPressedThisFrame) continue;
+                Key key=keyControl.keyCode;
+                if(key==Key.None || key==Key.Escape) continue;
+                SetCapturedBinding((int)key);
+                return;
+            }
+#else
+            if(Input.GetKeyDown(KeyCode.Escape)) { pendingRebind=-1; rebindMessage=""; return; }
+            for(int key=(int)KeyCode.A;key<=(int)KeyCode.Z;key++)
+                if(Input.GetKeyDown((KeyCode)key)) { SetCapturedBinding(key); return; }
+            for(int key=(int)KeyCode.Alpha0;key<=(int)KeyCode.Alpha9;key++)
+                if(Input.GetKeyDown((KeyCode)key)) { SetCapturedBinding(key); return; }
+            foreach(KeyCode key in LegacySpecialBindings)
+                if(Input.GetKeyDown(key)) { SetCapturedBinding((int)key); return; }
+#endif
+        }
+
+        void SetCapturedBinding(int key)
+        {
+            for(int i=0;i<10;i++)
+                if(i!=pendingRebind && GetBinding(i)==key)
+                {
+                    rebindMessage="Esa tecla ya está asignada. Prueba otra.";
+                    return;
+                }
+            SetBinding(pendingRebind,key);
+            pendingRebind=-1;
+            rebindMessage="";
+            Save();
+            Notify("Control actualizado.");
+        }
+
+        int GetBinding(int index)
+        {
+            switch(index)
+            {
+                case 0: return data.forwardBinding;
+                case 1: return data.backBinding;
+                case 2: return data.leftBinding;
+                case 3: return data.rightBinding;
+                case 4: return data.jumpBinding;
+                case 5: return data.reloadBinding;
+                case 6: return data.dashBinding;
+                case 7: return data.pulseBinding;
+                case 8: return data.weaponOneBinding;
+                default: return data.weaponTwoBinding;
+            }
+        }
+
+        void SetBinding(int index,int key)
+        {
+            switch(index)
+            {
+                case 0: data.forwardBinding=key; break;
+                case 1: data.backBinding=key; break;
+                case 2: data.leftBinding=key; break;
+                case 3: data.rightBinding=key; break;
+                case 4: data.jumpBinding=key; break;
+                case 5: data.reloadBinding=key; break;
+                case 6: data.dashBinding=key; break;
+                case 7: data.pulseBinding=key; break;
+                case 8: data.weaponOneBinding=key; break;
+                default: data.weaponTwoBinding=key; break;
+            }
+        }
+
         bool VisibleFrom(Vector3 origin,Vector3 target)
         {
             Vector3 d=target-origin;
-            foreach(RaycastHit hit in Physics.RaycastAll(origin,d.normalized,d.magnitude,~0,QueryTriggerInteraction.Ignore))
-                if(!hit.transform.IsChildOf(player) && hit.transform!=player) return false;
+            int hitCount=Physics.RaycastNonAlloc(origin,d.normalized,raycastHits,d.magnitude,~0,QueryTriggerInteraction.Ignore);
+            if(hitCount==raycastHits.Length)
+            {
+                foreach(RaycastHit hit in Physics.RaycastAll(origin,d.normalized,d.magnitude,~0,QueryTriggerInteraction.Ignore))
+                    if(IsWorldObstruction(hit)) return false;
+                return true;
+            }
+            for(int i=0;i<hitCount;i++)
+                if(IsWorldObstruction(raycastHits[i])) return false;
             return true;
+        }
+        bool IsWorldObstruction(RaycastHit hit)
+        {
+            return hit.transform!=player && !hit.transform.IsChildOf(player);
         }
         void MoveEnemy(Enemy e,Vector3 destination,float speed,float dt)
         {
@@ -264,7 +363,12 @@ namespace EcoStack
             for(int i=flashes.Count-1;i>=0;i--)
             {
                 flashes[i].view.localScale*=1+dt*3;
-                if(gameTime>=flashes[i].expires) { Destroy(flashes[i].view.gameObject); flashes.RemoveAt(i); }
+                if(gameTime>=flashes[i].expires)
+                {
+                    Flash flash=flashes[i];
+                    flashes.RemoveAt(i);
+                    RecycleFlash(flash);
+                }
             }
             if(!defeated && !missionAwarded && bossDefeated && sessionRescues>=8 && InSanctuary)
             {
@@ -275,9 +379,29 @@ namespace EcoStack
         }
         void Launch(Vector3 origin,Vector3 velocity,int damage,bool hostile)
         {
-            Transform view=Shape(hostile?"Luz proyectil enemigo":"Luz pulso del jugador",PrimitiveType.Sphere,origin,new Vector3(.17f,.17f,.45f),hostile?new Color(1,.2f,.05f):Color.cyan,transform);
+            Color color=hostile?new Color(1,.2f,.05f):Color.cyan;
+            string name=hostile?"Luz proyectil enemigo":"Luz pulso del jugador";
+            Bolt bolt=boltPool.Count>0?boltPool.Pop():new Bolt
+            {
+                view=Shape(name,PrimitiveType.Sphere,origin,new Vector3(.17f,.17f,.45f),color,transform)
+            };
+            Transform view=bolt.view;
+            view.name=name;
+            view.GetComponent<Renderer>().sharedMaterial=SurfaceFor(name,color);
+            view.localScale=new Vector3(.17f,.17f,.45f);
+            view.position=origin;
             view.rotation=Quaternion.LookRotation(velocity);
-            bolts.Add(new Bolt {view=view,velocity=velocity,damage=damage,hostile=hostile,expires=gameTime+4});
+            view.gameObject.SetActive(true);
+            bolt.velocity=velocity;
+            bolt.damage=damage;
+            bolt.hostile=hostile;
+            bolt.expires=gameTime+4;
+            bolts.Add(bolt);
+        }
+        void RecycleBolt(Bolt bolt)
+        {
+            bolt.view.gameObject.SetActive(false);
+            boltPool.Push(bolt);
         }
         // Segment/sphere intersection prevents fast projectiles skipping small targets.
         public static float SegmentHit(Vector3 start,Vector3 end,Vector3 center,float radius)
@@ -297,13 +421,8 @@ namespace EcoStack
             {
                 Bolt b=bolts[i]; Vector3 a=b.view.position, end=a+b.velocity*dt;
                 float length=Vector3.Distance(a,end), first=2; Enemy victim=null; bool playerHit=false;
-                if(gameTime>=b.expires) { Destroy(b.view.gameObject); bolts.RemoveAt(i); continue; }
-                foreach(RaycastHit hit in Physics.RaycastAll(a,b.velocity.normalized,length,~0,QueryTriggerInteraction.Ignore))
-                {
-                    if(hit.transform==player || hit.transform.IsChildOf(player)) continue;
-                    float t=hit.distance/Mathf.Max(length,.0001f);
-                    if(t<first) first=t;
-                }
+                if(gameTime>=b.expires) { bolts.RemoveAt(i); RecycleBolt(b); continue; }
+                first=ClosestWorldHitFraction(a,b.velocity.normalized,length);
                 if(b.hostile && !InSanctuary && !defeated)
                 {
                     float t=SegmentHit(a,end,player.position+Vector3.up*.9f,.6f);
@@ -323,10 +442,25 @@ namespace EcoStack
                     if(playerHit) TakeDamage(b.damage,"Proyectil enemigo");
                     if(victim!=null) DamageEnemy(victim,b.damage);
                     Pulse(Vector3.Lerp(a,end,first),b.hostile?Color.yellow:Color.cyan,.25f);
-                    Destroy(b.view.gameObject); bolts.RemoveAt(i);
+                    bolts.RemoveAt(i); RecycleBolt(b);
                 }
                 else b.view.position=end;
             }
+        }
+        float ClosestWorldHitFraction(Vector3 origin,Vector3 direction,float length)
+        {
+            int hitCount=Physics.RaycastNonAlloc(origin,direction,raycastHits,length,~0,QueryTriggerInteraction.Ignore);
+            float closest=2;
+            if(hitCount==raycastHits.Length)
+            {
+                foreach(RaycastHit hit in Physics.RaycastAll(origin,direction,length,~0,QueryTriggerInteraction.Ignore))
+                    if(IsWorldObstruction(hit)) closest=Mathf.Min(closest,hit.distance/Mathf.Max(length,.0001f));
+                return closest;
+            }
+            for(int i=0;i<hitCount;i++)
+                if(IsWorldObstruction(raycastHits[i]))
+                    closest=Mathf.Min(closest,raycastHits[i].distance/Mathf.Max(length,.0001f));
+            return closest;
         }
         void DamageEnemy(Enemy e,int amount)
         {
@@ -344,8 +478,22 @@ namespace EcoStack
         void Pulse(Vector3 position,Color color,float size)
         {
             if(flashes.Count>=40) return;
-            Transform view=Shape("Luz impacto",PrimitiveType.Sphere,position,Vector3.one*size,color,transform);
-            flashes.Add(new Flash {view=view,expires=gameTime+.16f});
+            Flash flash=flashPool.Count>0?flashPool.Pop():new Flash
+            {
+                view=Shape("Luz impacto",PrimitiveType.Sphere,position,Vector3.one*size,color,transform)
+            };
+            Transform view=flash.view;
+            view.GetComponent<Renderer>().sharedMaterial=SurfaceFor("Luz impacto",color);
+            view.position=position;
+            view.localScale=Vector3.one*size;
+            view.gameObject.SetActive(true);
+            flash.expires=gameTime+.16f;
+            flashes.Add(flash);
+        }
+        void RecycleFlash(Flash flash)
+        {
+            flash.view.gameObject.SetActive(false);
+            flashPool.Push(flash);
         }
         void TakeDamage(int amount,string cause)
         {
@@ -377,8 +525,8 @@ namespace EcoStack
             health=100; energy=100; ammunition[0]=12; ammunition[1]=24;
             defeated=false; victoryScreen=false; paused=false; reloadAt=0; nextShot=0; nextDash=0; dashUntil=0;
             damageUntil=gameTime+2; bossDefeated=false; missionAwarded=false;
-            foreach(Bolt b in bolts) Destroy(b.view.gameObject); bolts.Clear();
-            foreach(Flash f in flashes) Destroy(f.view.gameObject); flashes.Clear();
+            foreach(Bolt b in bolts) RecycleBolt(b); bolts.Clear();
+            foreach(Flash f in flashes) RecycleFlash(f); flashes.Clear();
             foreach(Enemy e in enemies)
             { e.health=e.maximum; e.dead=false; e.warning=false; e.stunUntil=0; e.attackAt=gameTime+2; e.view.position=e.home; e.view.gameObject.SetActive(true); e.warningLight.gameObject.SetActive(false); }
             foreach(Transform kit in medicalPickups) kit.gameObject.SetActive(true);

@@ -6,10 +6,15 @@ namespace EcoStack
 {
     public partial class EcoStackGame
     {
+        static readonly string[] ControlLabels = { "Adelante", "Atrás", "Izquierda", "Derecha", "Saltar", "Recargar", "Esquivar", "Pulso", "Arma 1", "Arma 2" };
+        static readonly string[] OptionsTabs = { "Audio y pantalla", "Controles" };
         private GUIStyle panelStyle;
         private GUIStyle titleCenterStyle;
         private GUIStyle richTextStyle;
         private GUIStyle richButtonStyle;
+        private GUIStyle shopTitleStyle;
+        private GUIStyle shopDetailStyle;
+        private GUIStyle shopPriceStyle;
         private Texture2D panelBgTex;
         private Texture2D darkOverlayTex;
 
@@ -60,6 +65,26 @@ namespace EcoStack
                 fontSize = 18
             };
 
+            shopTitleStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 14,
+                fontStyle = FontStyle.Bold,
+                richText = true
+            };
+            shopDetailStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 11,
+                richText = true
+            };
+            shopPriceStyle = new GUIStyle(GUI.skin.button)
+            {
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                wordWrap = true,
+                richText = true,
+                alignment = TextAnchor.MiddleCenter
+            };
+
             panelStyle = new GUIStyle(GUI.skin.box)
             {
                 padding = new RectOffset(18, 18, 16, 16)
@@ -93,6 +118,111 @@ namespace EcoStack
             GUI.Label(new Rect(area.x + 10, area.y + 1, area.width - 16, area.height), "<b>" + caption + "</b>", text);
         }
 
+        void FillShopRect(Rect area, Color color)
+        {
+            GUI.color = color;
+            GUI.DrawTexture(area, Texture2D.whiteTexture);
+            GUI.color = Color.white;
+        }
+
+        void DrawShopIcon(Rect area, int type, Color accent)
+        {
+            FillShopRect(area, new Color(accent.r * .2f, accent.g * .2f, accent.b * .2f, .95f));
+            GUI.color = accent;
+
+            if (type == 0)
+            {
+                for (int i = 0; i < 3; i++)
+                    GUI.DrawTexture(new Rect(area.x + 8, area.y + 10 + i * 8, area.width - 16 - i * 4, 4), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(area.x + area.width - 13, area.y + 8, 3, 22), Texture2D.whiteTexture);
+            }
+            else if (type == 1)
+            {
+                GUI.DrawTexture(new Rect(area.x + 8, area.y + 20, area.width - 18, 5), Texture2D.whiteTexture);
+                DrawShopStroke(new Vector2(area.x + area.width - 17, area.y + 10), new Vector2(area.x + area.width - 8, area.y + 22), 4);
+                DrawShopStroke(new Vector2(area.x + area.width - 8, area.y + 22), new Vector2(area.x + area.width - 17, area.y + 34), 4);
+            }
+            else if (type == 2)
+            {
+                for (int i = 0; i < 5; i++)
+                {
+                    float width = i == 0 ? 16 : i == 1 ? 24 : i == 2 ? 20 : i == 3 ? 12 : 4;
+                    GUI.DrawTexture(new Rect(area.center.x - width * .5f, area.y + 7 + i * 5, width, 4), Texture2D.whiteTexture);
+                }
+            }
+            else
+            {
+                GUI.DrawTexture(new Rect(area.x + 8, area.center.y - 2, area.width - 16, 4), Texture2D.whiteTexture);
+                GUI.DrawTexture(new Rect(area.center.x - 2, area.y + 8, 4, area.height - 16), Texture2D.whiteTexture);
+                FillShopRect(new Rect(area.center.x - 4, area.center.y - 4, 8, 8), Color.white);
+            }
+
+            GUI.color = Color.white;
+        }
+
+        void DrawShopStroke(Vector2 start, Vector2 end, float width)
+        {
+            Vector2 delta = end - start;
+            Matrix4x4 oldMatrix = GUI.matrix;
+            GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg, start);
+            GUI.DrawTexture(new Rect(start.x, start.y - width * .5f, delta.magnitude, width), Texture2D.whiteTexture);
+            GUI.matrix = oldMatrix;
+        }
+
+        void DrawUpgradeCard(Rect area, int type)
+        {
+            int level = type == 0 ? data.capacityLevel :
+                type == 1 ? data.speedLevel :
+                type == 2 ? data.shields : data.weaponLevel;
+            int maximum = UpgradeLimit(type);
+            int price = level < maximum ? UpgradePrice(type,level) : 0;
+            bool atMaximum = level >= maximum;
+            bool canBuy = !atMaximum && data.coins >= price;
+            Color accent = type == 0 ? new Color(.25f, .85f, .55f) :
+                type == 1 ? new Color(.25f, .72f, 1f) :
+                type == 2 ? new Color(.2f, .85f, .95f) : new Color(1f, .65f, .25f);
+            string title = type == 0 ? "Mochila de rescate" :
+                type == 1 ? "Impulso de velocidad" :
+                type == 2 ? "Escudo protector" : "Potencia de armas";
+            string detail = type == 0 ? "Aumenta la carga en 1 animal" :
+                type == 1 ? "Aumenta la velocidad en 0,8" :
+                type == 2 ? "Bloquea un impacto en combate" : "Aumenta el daño de ambas armas";
+
+            FillShopRect(area, new Color(.035f, .065f, .085f, .96f));
+            DrawShopIcon(new Rect(area.x + 9, area.y + 10, 42, 42), type, accent);
+            GUI.Label(new Rect(area.x + 60, area.y + 7, area.width - 160, 20), title, shopTitleStyle);
+            GUI.Label(new Rect(area.x + 60, area.y + 28, area.width - 160, 18), detail, shopDetailStyle);
+            GUI.Label(new Rect(area.x + 60, area.y + 49, 100, 16), "Nivel " + level + " / " + maximum, shopDetailStyle);
+            for (int i = 0; i < maximum; i++)
+                FillShopRect(new Rect(area.x + 132 + i * 9, area.y + 55, 6, 5),
+                    i < level ? accent : new Color(.22f, .28f, .31f));
+
+            Rect buyRect = new Rect(area.x + area.width - 91, area.y + 16, 82, 40);
+            bool wasEnabled = GUI.enabled;
+            GUI.enabled = wasEnabled && canBuy;
+            GUI.color = canBuy ? Color.white : new Color(.65f, .68f, .7f);
+            string priceLabel = atMaximum ? "AL MÁXIMO" : price + " EC";
+            if (GUI.Button(buyRect, priceLabel, shopPriceStyle)) Buy(type);
+            GUI.color = Color.white;
+            GUI.enabled = wasEnabled;
+        }
+
+        string BindingName(int binding)
+        {
+#if ENABLE_INPUT_SYSTEM
+            return ((Key)GetBinding(binding)).ToString();
+#else
+            return ((KeyCode)GetBinding(binding)).ToString();
+#endif
+        }
+
+        string BindingLabel(int binding)
+        {
+            return pendingRebind == binding
+                ? ControlLabels[binding] + ": Presiona una tecla"
+                : ControlLabels[binding] + ": " + BindingName(binding);
+        }
+
         void CombatGUI()
         {
             if (data == null || player == null) return;
@@ -117,10 +247,17 @@ namespace EcoStack
             DrawStyledPanel(new Rect(720, 15, 365, 130), new Color(0.18f, 0.75f, 0.45f, 0.55f));
             GUI.Label(new Rect(735, 22, 340, 32), "<color=#2ECC71>OBJETIVOS DE MISIÓN</color>", heading);
             string nucleoEstado = bossDefeated ? "<color=#2ECC71><b>DESTRUIDO</b></color>" : "<color=#FF5733><b>ACTIVO</b></color>";
+            string nextStep = stack.Count > 0
+                ? "Lleva " + stack.Count + " animales al santuario."
+                : sessionRescues < 8
+                    ? "Rescata animales y sigue el marcador."
+                    : !bossDefeated
+                        ? "Sigue el marcador hasta el Núcleo."
+                        : "Vuelve al santuario para terminar.";
             GUI.Label(new Rect(735, 56, 340, 82),
                 "• Rescatados: <color=#F1C40F><b>" + sessionRescues + " / 8</b></color>\n" +
                 "• Núcleo central: " + nucleoEstado + "\n" +
-                "<color=#BDC3C7>Entrega en el santuario para finalizar.</color>", text);
+                "<color=#00E5FF>Siguiente:</color> <color=#BDC3C7>" + nextStep + "</color>", text);
 
             // Barra de Vida del Jefe (Núcleo)
             foreach (Enemy boss in enemies)
@@ -139,8 +276,11 @@ namespace EcoStack
             // Barra Inferior de Controles
             DrawStyledPanel(new Rect(15, 642, 1070, 46), new Color(0.3f, 0.45f, 0.55f, 0.45f));
             GUI.Label(new Rect(26, 646, 1050, 40),
-                "<color=#00E5FF><b>WASD</b></color>: mover   <color=#00E5FF><b>Espacio</b></color>: salto   <color=#00E5FF><b>Ratón</b></color>: apuntar   <color=#00E5FF><b>Clic</b></color>: disparar   <color=#00E5FF><b>1/2</b></color>: arma   <color=#00E5FF><b>R</b></color>: recarga\n" +
-                "<color=#00E5FF><b>Q / Clic der.</b></color>: pulso   <color=#00E5FF><b>Shift</b></color>: esquiva (3 s)   <color=#F1C40F><b>Esc</b></color>: pausa", text);
+                "<color=#00E5FF><b>" + BindingName(0) + "/" + BindingName(1) + "/" + BindingName(2) + "/" + BindingName(3) + "</b></color>: mover   " +
+                "<color=#00E5FF><b>" + BindingName(4) + "</b></color>: salto   <color=#00E5FF><b>Ratón</b></color>: apuntar/disparar   " +
+                "<color=#00E5FF><b>" + BindingName(8) + "/" + BindingName(9) + "</b></color>: arma   <color=#00E5FF><b>" + BindingName(5) + "</b></color>: recarga\n" +
+                "<color=#00E5FF><b>" + BindingName(7) + " / Clic der.</b></color>: pulso   <color=#00E5FF><b>" + BindingName(6) +
+                "</b></color>: esquiva (3 s)   <color=#F1C40F><b>Esc</b></color>: pausa (controles editables)", text);
 
             // Notificaciones Flotantes
             if (gameTime < messageUntil)
@@ -166,34 +306,26 @@ namespace EcoStack
                 if (aim.z > 0) GUI.Label(new Rect(aim.x / scale - 10, (Screen.height - aim.y) / scale - 15, 30, 30), "<color=#00E5FF>+</color>", heading);
             }
 
-            // Panel Taller del Santuario (Mejoras Tycoon)
+            // Tienda de mejoras del santuario.
             if (InSanctuary && !SimulationStopped)
             {
-                DrawStyledPanel(new Rect(720, 155, 365, 415), new Color(0.95f, 0.77f, 0.06f, 0.65f));
-                GUILayout.BeginArea(new Rect(734, 165, 338, 395));
-                GUILayout.Label("<color=#F1C40F>TALLER DEL SANTUARIO</color>", heading);
-                GUILayout.Space(6);
-                if (GUILayout.Button(data.capacityLevel >= 5 ? "<color=#95A5A6>Carga al máximo</color>" : "Carga +1   <color=#F1C40F>(" + ((data.capacityLevel + 1) * 40) + " monedas)</color>", button, GUILayout.Height(44))) Buy(0);
-                GUILayout.Space(4);
-                if (GUILayout.Button(data.speedLevel >= 5 ? "<color=#95A5A6>Velocidad al máximo</color>" : "Velocidad   <color=#F1C40F>(" + ((data.speedLevel + 1) * 40) + " monedas)</color>", button, GUILayout.Height(44))) Buy(1);
-                GUILayout.Space(4);
-                if (GUILayout.Button("Escudo extra   <color=#00E5FF>(30 monedas · máx. 3)</color>", button, GUILayout.Height(44))) Buy(2);
-                GUILayout.Space(4);
-                if (GUILayout.Button(data.weaponLevel >= 3 ? "<color=#95A5A6>Potencia al máximo</color>" : "Potencia +6   <color=#F1C40F>(" + ((data.weaponLevel + 1) * 60) + " monedas)</color>", button, GUILayout.Height(44)))
-                {
-                    int price = (data.weaponLevel + 1) * 60;
-                    if (data.weaponLevel < 3 && data.coins >= price) { data.coins -= price; data.weaponLevel++; Save(); Notify("Potencia de ambas armas mejorada."); }
-                    else Notify("Potencia al máximo o monedas insuficientes.");
-                }
-                GUILayout.Space(6);
-                if (GUILayout.Button("<color=#2ECC71>Volver a la entrada de la fábrica</color>", button, GUILayout.Height(44)))
+                DrawStyledPanel(new Rect(705, 155, 380, 465), new Color(0.95f, 0.77f, 0.06f, 0.65f));
+                GUI.Label(new Rect(721, 163, 235, 27), "<color=#F1C40F>TALLER DEL SANTUARIO</color>", heading);
+                FillShopRect(new Rect(721, 193, 348, 31), new Color(.04f, .1f, .1f, .95f));
+                GUI.Label(new Rect(734, 197, 320, 24),
+                    "<color=#F1C40F>●</color>  Eco-Coins disponibles: <b>" + data.coins + "</b>", text);
+
+                for (int type = 0; type < 4; type++)
+                    DrawUpgradeCard(new Rect(721, 231 + type * 77, 348, 70), type);
+
+                if (GUI.Button(new Rect(721, 544, 348, 38),
+                    "<color=#2ECC71>VOLVER A LA FÁBRICA</color>", shopPriceStyle))
                 {
                     controller.enabled = false; player.position = playerStart; controller.enabled = true; verticalSpeed = 0;
                     damageUntil = gameTime + 2; ammunition[0] = 12; ammunition[1] = 24; reloadAt = 0;
                 }
-                GUILayout.Space(6);
-                GUILayout.Label("<color=#BDC3C7>Entregas: +8 monedas/animal · Robots: +12 · Jefe: +100 · Recintos: ingreso pasivo.</color>", text);
-                GUILayout.EndArea();
+                GUI.Label(new Rect(724, 584, 342, 22),
+                    "<color=#BDC3C7>Recoge las monedas en los círculos de los recintos.</color>", shopDetailStyle);
             }
 
             // Pantallas Modales (Briefing, Derrota, Victoria, Pausa)
@@ -201,7 +333,10 @@ namespace EcoStack
             {
                 GUI.DrawTexture(new Rect(0, 0, Screen.width / scale, Screen.height / scale), darkOverlayTex);
 
-                Rect modalRect = new Rect(290, 155, 520, 455);
+                bool pauseOptions = !briefing && !defeated && !victoryScreen;
+                Rect modalRect = pauseOptions
+                    ? new Rect(250, 55, 600, 590)
+                    : new Rect(290, 155, 520, 455);
                 Color modalBorder = defeated ? new Color(0.9f, 0.25f, 0.2f, 0.8f) : new Color(0.18f, 0.8f, 0.44f, 0.8f);
                 DrawStyledPanel(modalRect, modalBorder);
 
@@ -210,14 +345,17 @@ namespace EcoStack
                 {
                     GUILayout.Label("<color=#2ECC71>OPERACIÓN ECO-STACK</color>", titleCenterStyle);
                     GUILayout.Space(10);
-                    GUILayout.Label("Entra en la fábrica, rescata <color=#F1C40F><b>8 animales</b></color> y destruye el <color=#FF6B6B><b>Núcleo de seguridad</b></color>. Termina en el santuario. Los animales se recogen al tocarlos y se entregan automáticamente.", text);
-                    GUILayout.Space(14);
+                    GUILayout.Label(
+                        "<b>1.</b> Toca a los animales y llévalos al santuario para entregarlos.\n" +
+                        "<b>2.</b> Rescata 8 y destruye el Núcleo; el marcador amarillo te guía.\n" +
+                        "<b>3.</b> Regresa al santuario para completar la misión y cobrar.", text);
+                    GUILayout.Space(10);
                     GUILayout.Label("<color=#00E5FF><b>Dificultad</b></color> <color=#95A5A6>(modifica el daño recibido)</color>", text);
                     GUILayout.Space(4);
                     difficulty = GUILayout.Toolbar(difficulty, new string[] { "<color=#2ECC71>Fácil</color>", "<color=#F1C40F>Normal</color>", "<color=#FF6B6B>Difícil</color>" }, button, GUILayout.Height(40));
-                    GUILayout.Space(14);
-                    GUILayout.Label("<color=#BDC3C7>Apunta con el ratón · Clic dispara · 1/2 cambia arma · R recarga · Q pulso de área · Shift esquiva. El santuario cura y guarda tu punto de control.</color>", text);
-                    GUILayout.Space(16);
+                    GUILayout.Space(10);
+                    GUILayout.Label("<color=#BDC3C7>WASD mover · Espacio saltar · Ratón apuntar · Clic disparar · 1/2 arma · R recargar · Q pulso · Shift esquivar · Esc pausa.</color>", text);
+                    GUILayout.Space(12);
                     if (GUILayout.Button("<color=#2ECC71>▶   INICIAR MISIÓN</color>", richButtonStyle, GUILayout.Height(56))) { briefing = false; damageUntil = gameTime + 2; }
                 }
                 else if (defeated)
@@ -247,10 +385,58 @@ namespace EcoStack
                     if (GUILayout.Button("<color=#FF9F43>Borrar progreso y empezar de cero</color>", button, GUILayout.Height(44))) confirmReset = true;
                     if (confirmReset && GUILayout.Button("<color=#FF5733>Confirmar borrado definitivo</color>", button, GUILayout.Height(44))) ResetProgress();
                     GUILayout.Space(10);
-                    GUILayout.Label("<b>Volumen general:</b> <color=#00E5FF>" + Mathf.RoundToInt(soundVolume * 100f) + "%</color>", text);
-                    soundVolume = GUILayout.HorizontalSlider(soundVolume, 0, 1); audioSource.volume = soundVolume;
+                    optionsTab = GUILayout.Toolbar(optionsTab, OptionsTabs, button, GUILayout.Height(34));
                     GUILayout.Space(8);
-                    GUILayout.Label("<color=#95A5A6>Se guardan monedas, mejoras y animales entregados. Los combates se reinician al abrir la escena.</color>", text);
+                    if (optionsTab == 0)
+                    {
+                        GUILayout.Label("<b>Música:</b> <color=#00E5FF>" + Mathf.RoundToInt(data.musicVolume * 100f) + "%</color>", text);
+                        data.musicVolume = GUILayout.HorizontalSlider(data.musicVolume, 0, 1);
+                        if (musicAudioSource != null) musicAudioSource.volume = data.musicVolume;
+                        GUILayout.Label("<b>Efectos:</b> <color=#00E5FF>" + Mathf.RoundToInt(data.effectsVolume * 100f) + "%</color>", text);
+                        data.effectsVolume = GUILayout.HorizontalSlider(data.effectsVolume, 0, 1);
+                        audioSource.volume = data.effectsVolume;
+                        GUILayout.Label("<b>Ayuda de apuntado:</b> <color=#00E5FF>" + Mathf.RoundToInt(data.aimAssist * 100f) + "%</color>", text);
+                        data.aimAssist = GUILayout.HorizontalSlider(data.aimAssist, 0, 1);
+                        bool fullscreen = GUILayout.Toggle(data.fullscreen, "Pantalla completa");
+                        if (fullscreen != data.fullscreen)
+                        {
+                            data.fullscreen = fullscreen;
+                            Screen.fullScreen = fullscreen;
+                            Save();
+                        }
+                        if (GUILayout.Button("Guardar ajustes", button, GUILayout.Height(36)))
+                        {
+                            Save();
+                            Notify("Ajustes guardados.");
+                        }
+                    }
+                    else
+                    {
+                        for (int binding = 0; binding < 10; binding += 2)
+                        {
+                            GUILayout.BeginHorizontal();
+                            int first = binding;
+                            if (GUILayout.Button(BindingLabel(first), button, GUILayout.Height(34)))
+                                BeginRebind(first);
+                            int second = binding + 1;
+                            if (GUILayout.Button(BindingLabel(second), button, GUILayout.Height(34)))
+                                BeginRebind(second);
+                            GUILayout.EndHorizontal();
+                            GUILayout.Space(3);
+                        }
+                        if (GUILayout.Button("Restablecer controles predeterminados", button, GUILayout.Height(34)))
+                        {
+                            SetDefaultBindings(data);
+                            pendingRebind = -1;
+                            rebindMessage = "";
+                            Save();
+                        }
+                        if (!string.IsNullOrEmpty(rebindMessage))
+                            GUILayout.Label("<color=#BDC3C7>" + rebindMessage + "</color>", shopDetailStyle);
+                        GUILayout.Label("<color=#BDC3C7>Las flechas también mueven al jugador.</color>", shopDetailStyle);
+                    }
+                    GUILayout.Space(6);
+                    GUILayout.Label("<color=#95A5A6>El progreso y los ajustes se guardan en este dispositivo.</color>", shopDetailStyle);
                 }
                 GUILayout.EndArea();
             }
