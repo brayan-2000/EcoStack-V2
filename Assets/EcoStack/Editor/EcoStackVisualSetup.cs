@@ -56,6 +56,92 @@ namespace EcoStack.Editor
             AssetDatabase.SaveAssets();
         }
 
+        [MenuItem("Eco-Stack/Recrear escenario completo")]
+        public static void RecreateCompleteScene()
+        {
+            if(EditorApplication.isPlaying)
+            {
+                EditorUtility.DisplayDialog("Eco-Stack","Detén Play primero.","Aceptar");
+                return;
+            }
+
+            const string scenePath="Assets/EcoStack/Scenes/EcoStack_Editable_V6.unity";
+            Scene scene=EditorSceneManager.OpenScene(scenePath,OpenSceneMode.Single);
+            EcoStackGame game=Object.FindObjectOfType<EcoStackGame>();
+            if(game==null)
+            {
+                EditorUtility.DisplayDialog("Eco-Stack","No encontré EcoStackGame en la escena.","Aceptar");
+                return;
+            }
+
+            Undo.RegisterFullObjectHierarchyUndo(game.gameObject,"Recrear escenario Eco-Stack");
+            for(int i=game.transform.childCount-1;i>=0;i--)
+            {
+                Transform child=game.transform.GetChild(i);
+                if(child.name!="Musica de fondo")
+                    Undo.DestroyObjectImmediate(child.gameObject);
+            }
+
+            SerializedObject serialized= new SerializedObject(game);
+            string[] references={"actorsPrepared","actorRoot","environmentRoot","player","body","cameraTransform","controller"};
+            foreach(string reference in references)
+            {
+                SerializedProperty property=serialized.FindProperty(reference);
+                if(property==null) continue;
+                if(property.propertyType==SerializedPropertyType.Boolean) property.boolValue=false;
+                else property.objectReferenceValue=null;
+            }
+            serialized.ApplyModifiedProperties();
+            EditorUtility.SetDirty(game);
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            EditorUtility.DisplayDialog("Eco-Stack","Escenario reiniciado. Al entrar en Play se recrearán el mundo, los animales, los enemigos y la música.","Aceptar");
+        }
+
+        [MenuItem("Eco-Stack/Reparar materiales de la escena")]
+        public static void RepairEditableScene()
+        {
+            EnsureMaterial();
+            const string scenePath="Assets/EcoStack/Scenes/EcoStack_Editable_V6.unity";
+            Scene scene=EditorSceneManager.OpenScene(scenePath,OpenSceneMode.Single);
+            Material lit=AssetDatabase.LoadAssetAtPath<Material>("Assets/EcoStack/Resources/EcoStackLit.mat");
+            if(lit==null)
+            {
+                EditorUtility.DisplayDialog("Eco-Stack","No se pudo cargar EcoStackLit.","Aceptar");
+                return;
+            }
+
+            int repaired=0;
+            foreach(Renderer renderer in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include,FindObjectsSortMode.None))
+            {
+                Material[] materials=renderer.sharedMaterials;
+                bool changed=false;
+                for(int i=0;i<materials.Length;i++)
+                {
+                    if(materials[i]==null ||
+                       materials[i].shader==null ||
+                       materials[i].shader.name=="Hidden/InternalErrorShader")
+                    {
+                        materials[i]=lit;
+                        changed=true;
+                        repaired++;
+                    }
+                }
+                if(changed)
+                {
+                    EditorUtility.SetDirty(renderer);
+                    renderer.sharedMaterials=materials;
+                }
+            }
+
+            EditorSceneManager.MarkSceneDirty(scene);
+            EditorSceneManager.SaveScene(scene);
+            AssetDatabase.SaveAssets();
+            Debug.Log("Eco-Stack: reparación completada. Referencias reemplazadas: "+repaired);
+            EditorUtility.DisplayDialog("Eco-Stack","Se repararon "+repaired+" referencias de material. Guarda la escena y vuelve a entrar en Play.","Aceptar");
+        }
+
         [MenuItem("Eco-Stack/Crear nueva escena editable V6")]
         public static void CreateVisualScene()
         {

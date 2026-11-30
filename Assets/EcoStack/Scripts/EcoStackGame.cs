@@ -26,6 +26,8 @@ namespace EcoStack
         [SerializeField] Transform[] collectionPads=new Transform[4];
         [SerializeField, HideInInspector] TextMesh[] padLabels = new TextMesh[4];
         [SerializeField, HideInInspector] Transform environmentRoot;
+        [SerializeField,HideInInspector] Transform leftArm, rightArm, leftHand, rightHand, leftBoot, rightBoot;
+        float walkBlend;
         public Transform EnvironmentRoot { get { return environmentRoot; } }
         public void CreateEditableEnvironment() { if (environmentRoot == null) BuildEnvironment(); }
         [SerializeField] Transform player, body, cameraTransform;
@@ -83,12 +85,14 @@ namespace EcoStack
 
         void Start()
         {
+            ResetRuntimeHierarchy();
             surfaces.Clear();
             materialCache.Clear();
             materials.Clear();
             domeMeshes.Clear();
             Load();
             BuildWorld();
+            ConfigureBackgroundMusic();
             audioSource = gameObject.AddComponent<AudioSource>();
             pickupSound = Tone(660, .09f);
             deliverySound = Tone(880, .22f);
@@ -99,6 +103,42 @@ namespace EcoStack
             if(!actorsPrepared) { CreateActorMarkers(); actorsPrepared=true; }
             ReadEditableActors();
             Physics.SyncTransforms();
+        }
+
+        void ResetRuntimeHierarchy()
+        {
+            for(int i=transform.childCount-1;i>=0;i--)
+            {
+                Transform child=transform.GetChild(i);
+                if(child.name!="Musica de fondo")
+                    Destroy(child.gameObject);
+            }
+            actorsPrepared=false;
+            actorRoot=null;
+            environmentRoot=null;
+            player=null;
+            body=null;
+            cameraTransform=null;
+            controller=null;
+        }
+
+        void ConfigureBackgroundMusic()
+        {
+            AudioClip music=Resources.Load<AudioClip>("EcoStack_Fabrica_Nocturna");
+            Transform musicObject=transform.Find("Musica de fondo");
+            AudioSource source=musicObject!=null?musicObject.GetComponent<AudioSource>():null;
+            if(source==null)
+            {
+                musicObject=new GameObject("Musica de fondo").transform;
+                musicObject.SetParent(transform,false);
+                source=musicObject.gameObject.AddComponent<AudioSource>();
+                source.playOnAwake=true;
+                source.loop=true;
+            }
+            source.clip=music;
+            source.loop=true;
+            source.volume=.7f;
+            if(music!=null && !source.isPlaying) source.Play();
         }
 
         Material MakeMaterial(Color color)
@@ -212,14 +252,20 @@ namespace EcoStack
             Shape("Mochila", PrimitiveType.Cube, new Vector3(0,1,-.35f), new Vector3(.6f,.7f,.3f), new Color(.3f,.35f,.15f), body);
             for (int arm=-1;arm<=1;arm+=2)
             {
-                Shape("Manga",PrimitiveType.Capsule,new Vector3(arm*.48f,1,0),new Vector3(.24f,.32f,.24f),new Color(.2f,.5f,.25f),body);
-                Shape("Guante",PrimitiveType.Sphere,new Vector3(arm*.48f,.65f,0),Vector3.one*.25f,new Color(.2f,.17f,.13f),body);
+                Transform sleeve=Shape("Manga",PrimitiveType.Capsule,new Vector3(arm*.48f,1,0),new Vector3(.24f,.32f,.24f),new Color(.2f,.5f,.25f),body);
+                Transform hand=Shape("Guante",PrimitiveType.Sphere,new Vector3(arm*.48f,1.02f,.28f),Vector3.one*.25f,new Color(.2f,.17f,.13f),body);
                 Shape("Ojo",PrimitiveType.Sphere,new Vector3(arm*.12f,1.7f,.25f),Vector3.one*.07f,Color.black,body);
+                if(arm<0) { leftArm=sleeve; leftHand=hand; }
+                else { rightArm=sleeve; rightHand=hand; }
             }
             Shape("Visera",PrimitiveType.Cube,new Vector3(0,1.9f,.3f),new Vector3(.55f,.08f,.35f),new Color(.2f,.5f,.1f),body);
             Shape("Gorra", PrimitiveType.Cylinder, new Vector3(0,1.9f,0), new Vector3(.65f,.07f,.65f), new Color(.2f,.5f,.1f), body);
             for (int s = -1; s <= 1; s += 2)
-                Shape("Bota", PrimitiveType.Cube, new Vector3(s*.22f,.15f,0), new Vector3(.25f,.3f,.45f), new Color(.2f,.15f,.1f), body);
+            {
+                Transform boot=Shape("Bota", PrimitiveType.Cube, new Vector3(s*.22f,.15f,0), new Vector3(.25f,.3f,.45f), new Color(.2f,.15f,.1f), body);
+                if(s<0) leftBoot=boot;
+                else rightBoot=boot;
+            }
             Camera cam = new GameObject("EcoStack Camera").AddComponent<Camera>();
             cam.transform.SetParent(transform);
             cam.tag = "MainCamera";
@@ -305,6 +351,7 @@ namespace EcoStack
             controller.Move((motion+Vector3.up*verticalSpeed)*delta);
             if (input.sqrMagnitude>.01f)
                 body.rotation = Quaternion.Slerp(body.rotation,Quaternion.LookRotation(new Vector3(input.x,0,input.y)),12*delta);
+            AnimateRescuer(input,delta);
             if (player.position.y < -8)
             {
                 controller.enabled=false;
@@ -358,6 +405,46 @@ namespace EcoStack
             }
             saveTimer+=delta;
             if (collected || saveTimer>5) Save();
+        }
+
+        void AnimateRescuer(Vector2 input,float delta)
+        {
+            float moving=controller.isGrounded && input.sqrMagnitude>.01f?1:0;
+            walkBlend=Mathf.Lerp(walkBlend,moving,8*delta);
+            float stride=gameTime*9;
+            float step=Mathf.Sin(stride);
+            float stepOpposite=Mathf.Sin(stride+Mathf.PI);
+
+            if(leftBoot!=null) leftBoot.localRotation=Quaternion.Euler(step*28*walkBlend,0,0);
+            if(rightBoot!=null) rightBoot.localRotation=Quaternion.Euler(stepOpposite*28*walkBlend,0,0);
+
+            Quaternion idleLeft=Quaternion.Euler(-35,0,8);
+            Quaternion idleRight=Quaternion.Euler(-35,0,-8);
+            Quaternion walkLeft=Quaternion.Euler(step*38*walkBlend,-8,14);
+            Quaternion walkRight=Quaternion.Euler(stepOpposite*38*walkBlend,8,-14);
+            if(leftArm!=null) leftArm.localRotation=Quaternion.Slerp(idleLeft,walkLeft,walkBlend);
+            if(rightArm!=null) rightArm.localRotation=Quaternion.Slerp(idleRight,walkRight,walkBlend);
+
+            if(leftHand!=null)
+            {
+                leftHand.localRotation=Quaternion.Euler(-10,0,stepOpposite*8*walkBlend);
+                leftHand.localPosition=new Vector3(-.48f,1.02f,.28f);
+            }
+            if(rightHand!=null)
+            {
+                rightHand.localRotation=Quaternion.Euler(-10,0,step*8*walkBlend);
+                rightHand.localPosition=new Vector3(.48f,1.02f,.28f);
+            }
+            if(gun!=null && leftHand!=null && rightHand!=null)
+            {
+                rightHand.position=gun.position;
+                leftHand.position=gun.position-body.right*.28f;
+                rightHand.rotation=gun.rotation;
+                leftHand.rotation=gun.rotation;
+            }
+
+            if(body!=null)
+                body.localPosition=Vector3.up*(Mathf.Abs(step)*.025f*walkBlend);
         }
 
         void LateUpdate()
