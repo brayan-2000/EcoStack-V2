@@ -6,7 +6,7 @@ namespace EcoStack
 {
     public partial class EcoStackGame
     {
-        static readonly string[] ControlLabels = { "Adelante", "Atrás", "Izquierda", "Derecha", "Saltar", "Recargar", "Esquivar", "Pulso", "Arma 1", "Arma 2" };
+        static readonly string[] ControlLabels = { "Adelante", "Atrás", "Izquierda", "Derecha", "Saltar", "Recargar", "Esquivar", "Pulso", "Arma 1", "Arma 2", "Escudo", "Misil" };
         static readonly string[] OptionsTabs = { "Audio y pantalla", "Controles" };
         private GUIStyle panelStyle;
         private GUIStyle titleCenterStyle;
@@ -223,6 +223,32 @@ namespace EcoStack
                 : ControlLabels[binding] + ": " + BindingName(binding);
         }
 
+        void DrawAbilityHotbar()
+        {
+            Rect bar=new Rect(380,559,330,75);
+            DrawStyledPanel(bar,new Color(.12f,.55f,.8f,.75f));
+            string[] names={"ESCUDO","MISIL","PULSO"};
+            int[] bindings={10,11,7};
+            int[] costs={20,30,40};
+            Color[] accents={Color.cyan,new Color(1,.48f,.08f),new Color(.75f,.35f,1)};
+            for(int i=0;i<names.Length;i++)
+            {
+                Rect slot=new Rect(bar.x+10+i*103,bar.y+9,98,56);
+                Color accent=accents[i];
+                Color fill=energy>=costs[i]
+                    ? new Color(accent.r*.24f,accent.g*.24f,accent.b*.24f,.96f)
+                    : new Color(.07f,.09f,.12f,.94f);
+                GUI.color=fill;
+                GUI.DrawTexture(slot,Texture2D.whiteTexture);
+                GUI.color=Color.white;
+                GUI.Label(new Rect(slot.x+7,slot.y+5,slot.width-12,20),
+                    "<color=#"+ColorUtility.ToHtmlStringRGB(accent)+"><b>"+names[i]+"</b></color>",shopTitleStyle);
+                GUI.Label(new Rect(slot.x+7,slot.y+29,slot.width-12,18),
+                    "<color=#ECF0F1>"+BindingName(bindings[i])+"  "+costs[i]+" EN</color>",shopDetailStyle);
+                if(!InSanctuary && GUI.Button(slot,GUIContent.none,GUIStyle.none)) queuedAbility=i;
+            }
+        }
+
         void CombatGUI()
         {
             if (data == null || player == null) return;
@@ -271,6 +297,7 @@ namespace EcoStack
                 GUI.Label(new Rect(26, 222, 340, 48), InSanctuary
                     ? "<color=#2ECC71><b>SANTUARIO</b></color> · Curación automática\n<color=#F1C40F>Pisa los círculos amarillos para cobrar.</color>"
                     : "<color=#FF6B6B><b>FÁBRICA</b></color> · Zona hostil\n<color=#BDC3C7>Luz roja sobre enemigo = ataque inminente.</color>", text);
+                DrawAbilityHotbar();
             }
 
             // Barra Inferior de Controles
@@ -279,14 +306,15 @@ namespace EcoStack
                 "<color=#00E5FF><b>" + BindingName(0) + "/" + BindingName(1) + "/" + BindingName(2) + "/" + BindingName(3) + "</b></color>: mover   " +
                 "<color=#00E5FF><b>" + BindingName(4) + "</b></color>: salto   <color=#00E5FF><b>Ratón</b></color>: apuntar/disparar   " +
                 "<color=#00E5FF><b>" + BindingName(8) + "/" + BindingName(9) + "</b></color>: arma   <color=#00E5FF><b>" + BindingName(5) + "</b></color>: recarga\n" +
-                "<color=#00E5FF><b>" + BindingName(7) + " / Clic der.</b></color>: pulso   <color=#00E5FF><b>" + BindingName(6) +
-                "</b></color>: esquiva (3 s)   <color=#F1C40F><b>Esc</b></color>: pausa (controles editables)", text);
+                "<color=#00E5FF><b>" + BindingName(7) + " / Clic der.</b></color>: pulso   <color=#00E5FF><b>" + BindingName(10) +
+                "</b></color>: escudo   <color=#00E5FF><b>" + BindingName(11) + "</b></color>: misil   <color=#00E5FF><b>" + BindingName(6) +
+                "</b></color>: esquiva   <color=#F1C40F><b>Esc</b></color>: pausa", text);
 
             // Notificaciones Flotantes
             if (gameTime < messageUntil)
             {
-                DrawStyledPanel(new Rect(225, 575, 650, 54), new Color(0.95f, 0.77f, 0.06f, 0.7f));
-                GUI.Label(new Rect(237, 581, 626, 42), "<color=#F1C40F><b>" + message + "</b></color>", richTextStyle);
+                DrawStyledPanel(new Rect(225, 501, 650, 52), new Color(0.95f, 0.77f, 0.06f, 0.7f));
+                GUI.Label(new Rect(237, 507, 626, 40), "<color=#F1C40F><b>" + message + "</b></color>", richTextStyle);
             }
 
             // Barras de Enemigos y Mira en Combate
@@ -354,7 +382,7 @@ namespace EcoStack
                     GUILayout.Space(4);
                     difficulty = GUILayout.Toolbar(difficulty, new string[] { "<color=#2ECC71>Fácil</color>", "<color=#F1C40F>Normal</color>", "<color=#FF6B6B>Difícil</color>" }, button, GUILayout.Height(40));
                     GUILayout.Space(10);
-                    GUILayout.Label("<color=#BDC3C7>WASD mover · Espacio saltar · Ratón apuntar · Clic disparar · 1/2 arma · R recargar · Q pulso · Shift esquivar · Esc pausa.</color>", text);
+                    GUILayout.Label("<color=#BDC3C7>WASD mover · Espacio saltar · Ratón apuntar/disparar · 1/2 arma · R recargar · Q pulso · E escudo · F misil · Shift esquivar · Esc pausa.</color>", text);
                     GUILayout.Space(12);
                     if (GUILayout.Button("<color=#2ECC71>▶   INICIAR MISIÓN</color>", richButtonStyle, GUILayout.Height(56))) { briefing = false; damageUntil = gameTime + 2; }
                 }
@@ -395,6 +423,8 @@ namespace EcoStack
                         GUILayout.Label("<b>Efectos:</b> <color=#00E5FF>" + Mathf.RoundToInt(data.effectsVolume * 100f) + "%</color>", text);
                         data.effectsVolume = GUILayout.HorizontalSlider(data.effectsVolume, 0, 1);
                         audioSource.volume = data.effectsVolume;
+                        foreach(Enemy enemy in enemies)
+                            if(enemy.soundSource!=null) enemy.soundSource.volume=data.effectsVolume;
                         GUILayout.Label("<b>Ayuda de apuntado:</b> <color=#00E5FF>" + Mathf.RoundToInt(data.aimAssist * 100f) + "%</color>", text);
                         data.aimAssist = GUILayout.HorizontalSlider(data.aimAssist, 0, 1);
                         bool fullscreen = GUILayout.Toggle(data.fullscreen, "Pantalla completa");
@@ -412,7 +442,7 @@ namespace EcoStack
                     }
                     else
                     {
-                        for (int binding = 0; binding < 10; binding += 2)
+                        for (int binding = 0; binding < 12; binding += 2)
                         {
                             GUILayout.BeginHorizontal();
                             int first = binding;

@@ -44,6 +44,8 @@ namespace EcoStack
         AudioSource audioSource;
         AudioSource musicAudioSource;
         AudioClip pickupSound, deliverySound, hitSound;
+        AudioClip backgroundMusic, defeatMusic;
+        AudioClip shieldSound, missileSound, droneSound, robotSound, droneShotSound, robotShotSound;
         GUIStyle heading, text, button;
 
         [Serializable]
@@ -70,6 +72,8 @@ namespace EcoStack
             public int pulseBinding;
             public int weaponOneBinding;
             public int weaponTwoBinding;
+            public int shieldBinding;
+            public int missileBinding;
             public int[] rescued = new int[4];
             public float[] pending = new float[4];
         }
@@ -152,19 +156,31 @@ namespace EcoStack
                 actorsPrepared = true;
             }
             ReadEditableActors();
+            CreateShieldVisual();
+            CreateMissileLauncher();
+            CreateHealthHearts();
             ConfigureBackgroundMusic();
             audioSource = gameObject.AddComponent<AudioSource>();
             pickupSound = Tone(660, .09f);
             deliverySound = Tone(880, .22f);
             hitSound = Tone(140, .18f);
+            shieldSound = SweepTone("EcoStack escudo", 380, 1150, .24f, .2f);
+            missileSound = SweepTone("EcoStack misil", 180, 760, .32f, .35f);
+            droneSound = SweepTone("EcoStack dron", 125, 155, .42f, .65f);
+            robotSound = SweepTone("EcoStack robot", 220, 90, .3f, .55f);
+            droneShotSound = SweepTone("EcoStack disparo dron", 620, 340, .1f, .1f);
+            robotShotSound = SweepTone("EcoStack disparo robot", 190, 75, .16f, .2f);
             audioSource.volume=data.effectsVolume;
-            shotSound=Tone(420,.06f); blastSound=Tone(70,.3f);
+            shotSound=SweepTone("EcoStack disparo del jugador",760,240,.12f,.12f);
+            blastSound=Tone(70,.3f);
+            ConfigureEnemyAudio();
             Physics.SyncTransforms();
         }
 
         void ConfigureBackgroundMusic()
         {
-            AudioClip music=Resources.Load<AudioClip>("EcoStack_Fabrica_Nocturna");
+            backgroundMusic=Resources.Load<AudioClip>("EcoStack_Fabrica_Nocturna");
+            defeatMusic=Resources.Load<AudioClip>("Musica_Derrota");
             Transform musicObject=transform.Find("Musica de fondo");
             AudioSource source=musicObject!=null?musicObject.GetComponent<AudioSource>():null;
             if(source==null)
@@ -175,11 +191,41 @@ namespace EcoStack
                 source.playOnAwake=true;
                 source.loop=true;
             }
-            source.clip=music;
-            source.loop=true;
-            source.volume=data.musicVolume;
+            source.Stop();
+            if(backgroundMusic==null)
+            {
+                Debug.LogError("No se encontró el recurso de música EcoStack_Fabrica_Nocturna.");
+                return;
+            }
             musicAudioSource=source;
-            if(music!=null && !source.isPlaying) source.Play();
+            if(defeatMusic==null) Debug.LogError("No se encontró el recurso de música Musica_Derrota.");
+            PlayBackgroundMusic();
+        }
+
+        void PlayBackgroundMusic()
+        {
+            if(musicAudioSource==null || backgroundMusic==null) return;
+            musicAudioSource.Stop();
+            musicAudioSource.clip=backgroundMusic;
+            musicAudioSource.loop=true;
+            musicAudioSource.volume=data.musicVolume;
+            musicAudioSource.pitch=1.08f;
+            musicAudioSource.Play();
+        }
+
+        void PlayDefeatMusic()
+        {
+            if(musicAudioSource==null || defeatMusic==null)
+            {
+                Debug.LogError("No se puede reproducir la música de derrota: falta configurar el recurso.");
+                return;
+            }
+            musicAudioSource.Stop();
+            musicAudioSource.clip=defeatMusic;
+            musicAudioSource.loop=false;
+            musicAudioSource.volume=data.musicVolume;
+            musicAudioSource.pitch=1f;
+            musicAudioSource.Play();
         }
 
         Material MakeMaterial(Color color)
@@ -615,7 +661,7 @@ namespace EcoStack
         {
             data = new SaveData
             {
-                optionsVersion = 2,
+                optionsVersion = 3,
                 musicVolume = data.musicVolume,
                 effectsVolume = data.effectsVolume,
                 aimAssist = data.aimAssist,
@@ -629,7 +675,9 @@ namespace EcoStack
                 dashBinding = data.dashBinding,
                 pulseBinding = data.pulseBinding,
                 weaponOneBinding = data.weaponOneBinding,
-                weaponTwoBinding = data.weaponTwoBinding
+                weaponTwoBinding = data.weaponTwoBinding,
+                shieldBinding = data.shieldBinding,
+                missileBinding = data.missileBinding
             };
             stack.Clear();
             foreach (Animal animal in animals)
@@ -667,7 +715,12 @@ namespace EcoStack
                 data.fullscreen=Screen.fullScreen;
             }
             if (data.optionsVersion < 2) SetDefaultBindings(data);
-            data.optionsVersion=2;
+            if (data.optionsVersion < 3)
+            {
+                data.shieldBinding=DefaultShieldBinding();
+                data.missileBinding=DefaultMissileBinding();
+            }
+            data.optionsVersion=3;
             data.musicVolume=ClampPreference(data.musicVolume,.7f);
             data.effectsVolume=ClampPreference(data.effectsVolume,.65f);
             data.aimAssist=ClampPreference(data.aimAssist,.5f);
@@ -681,6 +734,8 @@ namespace EcoStack
             data.pulseBinding=SanitizeBinding(data.pulseBinding,7);
             data.weaponOneBinding=SanitizeBinding(data.weaponOneBinding,8);
             data.weaponTwoBinding=SanitizeBinding(data.weaponTwoBinding,9);
+            data.shieldBinding=SanitizeBinding(data.shieldBinding,10);
+            data.missileBinding=SanitizeBinding(data.missileBinding,11);
             if (data.rescued==null || data.rescued.Length!=4) data.rescued=new int[4];
             if (data.pending==null || data.pending.Length!=4) data.pending=new float[4];
             data.coins=Mathf.Clamp(data.coins,0,100000000);
@@ -708,6 +763,8 @@ namespace EcoStack
             target.pulseBinding=(int)Key.Q;
             target.weaponOneBinding=(int)Key.Digit1;
             target.weaponTwoBinding=(int)Key.Digit2;
+            target.shieldBinding=(int)Key.E;
+            target.missileBinding=(int)Key.F;
 #else
             target.forwardBinding=(int)KeyCode.W;
             target.backBinding=(int)KeyCode.S;
@@ -719,6 +776,24 @@ namespace EcoStack
             target.pulseBinding=(int)KeyCode.Q;
             target.weaponOneBinding=(int)KeyCode.Alpha1;
             target.weaponTwoBinding=(int)KeyCode.Alpha2;
+            target.shieldBinding=(int)KeyCode.E;
+            target.missileBinding=(int)KeyCode.F;
+#endif
+        }
+        static int DefaultShieldBinding()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (int)Key.E;
+#else
+            return (int)KeyCode.E;
+#endif
+        }
+        static int DefaultMissileBinding()
+        {
+#if ENABLE_INPUT_SYSTEM
+            return (int)Key.F;
+#else
+            return (int)KeyCode.F;
 #endif
         }
         static int SanitizeBinding(int value,int control)
@@ -737,7 +812,9 @@ namespace EcoStack
                 case 6: return defaults.dashBinding;
                 case 7: return defaults.pulseBinding;
                 case 8: return defaults.weaponOneBinding;
-                default: return defaults.weaponTwoBinding;
+                case 9: return defaults.weaponTwoBinding;
+                case 10: return defaults.shieldBinding;
+                default: return defaults.missileBinding;
             }
         }
         static bool IsValidBinding(int value)
@@ -751,7 +828,7 @@ namespace EcoStack
         void Save()
         {
             if (data==null) return;
-            data.optionsVersion=2;
+            data.optionsVersion=3;
             PlayerPrefs.SetString(SaveKey,JsonUtility.ToJson(data));
             PlayerPrefs.Save(); saveTimer=0;
         }
@@ -768,6 +845,24 @@ namespace EcoStack
             clip.SetData(samples,0);
             return clip;
         }
+        AudioClip SweepTone(string clipName,float startFrequency,float endFrequency,float duration,float harmonic)
+        {
+            const int sampleRate=22050;
+            int sampleCount=(int)(sampleRate*duration);
+            float[] samples=new float[sampleCount];
+            float phase=0;
+            for(int i=0;i<sampleCount;i++)
+            {
+                float progress=(float)i/sampleCount;
+                float frequency=Mathf.Lerp(startFrequency,endFrequency,progress);
+                phase+=2*Mathf.PI*frequency/sampleRate;
+                float envelope=1-progress;
+                samples[i]=(Mathf.Sin(phase)+Mathf.Sin(phase*2)*harmonic)*envelope*.4f;
+            }
+            AudioClip clip=AudioClip.Create(clipName,sampleCount,1,sampleRate,false);
+            clip.SetData(samples,0);
+            return clip;
+        }
         void OnApplicationPause(bool value) { if (value) Save(); }
         void OnApplicationQuit() { Save(); }
         void OnDestroy()
@@ -781,6 +876,12 @@ namespace EcoStack
             if (hitSound!=null) Destroy(hitSound);
             if (shotSound!=null) Destroy(shotSound);
             if (blastSound!=null) Destroy(blastSound);
+            if (shieldSound!=null) Destroy(shieldSound);
+            if (missileSound!=null) Destroy(missileSound);
+            if (droneSound!=null) Destroy(droneSound);
+            if (robotSound!=null) Destroy(robotSound);
+            if (droneShotSound!=null) Destroy(droneShotSound);
+            if (robotShotSound!=null) Destroy(robotShotSound);
         }
     }
 }

@@ -31,6 +31,9 @@ namespace EcoStack.Editor
             foreach(string asset in new string[]{"MetalPlates","RustSurface","StonePath","MetalPlatesNormal","RustSurfaceNormal","StonePathNormal"})
                 Require(Resources.Load<Texture2D>(asset)!=null,"Textura "+asset);
             Require(Resources.Load<Material>("EcoStackLit")!=null,"Material URP");
+            Require(Resources.Load<Shader>("EcoStackGlass")!=null,"Shader del escudo");
+            Require(Resources.Load<AudioClip>("EcoStack_Fabrica_Nocturna")!=null,"Música de combate");
+            Require(Resources.Load<AudioClip>("Musica_Derrota")!=null,"Música de derrota");
             EditorUtility.DisplayDialog("Comprobación Eco-Stack","Impactos, mejoras, daño, apuntado, escena de build y recursos principales están correctos. Esto no sustituye probar el juego en Play y en una build.","Aceptar");
         }
         static void Require(bool condition,string check)

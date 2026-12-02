@@ -16,10 +16,11 @@ namespace EcoStack
         class Enemy
         {
             public Transform view;
+            public AudioSource soundSource;
             public Vector3 home, target;
             public int kind, health, maximum;
             public float radius=.85f;
-            public float attackAt, fireAt, stunUntil;
+            public float attackAt, fireAt, stunUntil, soundAt;
             public bool warning, dead;
             public Transform warningLight;
             public Vector3 lastSeen;
@@ -32,6 +33,10 @@ namespace EcoStack
             public Vector3 velocity;
             public int damage;
             public bool hostile;
+            public bool missile;
+            public Enemy target;
+            public Transform missileModel;
+            public TrailRenderer missileTrail;
             public float expires;
         }
         class Flash
@@ -39,26 +44,173 @@ namespace EcoStack
             public Transform view;
             public float expires;
         }
+        class HealthHeart
+        {
+            public Transform view;
+            public SphereCollider trigger;
+            public Vector3 home;
+            public float phase;
+        }
         readonly List<Enemy> enemies = new List<Enemy>();
         readonly List<Bolt> bolts = new List<Bolt>();
         readonly List<Flash> flashes = new List<Flash>();
+        readonly List<HealthHeart> healthHearts = new List<HealthHeart>();
         readonly Stack<Bolt> boltPool = new Stack<Bolt>();
         readonly Stack<Flash> flashPool = new Stack<Flash>();
         readonly RaycastHit[] raycastHits = new RaycastHit[64];
         readonly List<Transform> medicalPickups = new List<Transform>();
         float health=100, energy=100, nextShot, reloadAt, nextDash, dashUntil;
+        float shieldUntil, nextShield, nextMissile, missileLauncherUntil;
         [SerializeField, Range(0,2)] int difficulty=1;
         bool briefing=true;
         int weapon, sessionRescues, destroyed;
         int[] ammunition = {12,24};
+        int queuedAbility=-1;
         bool defeated, victoryScreen, bossDefeated, checkpoint, missionAwarded;
         Vector3 aimPoint;
         [SerializeField] Transform gun, muzzle;
+        Transform shieldVisual, missileLauncher, missileMuzzle;
+        Renderer[] standardGunRenderers;
+        Material missileTrailMaterial;
         AudioClip shotSound, blastSound;
         string defeatCause="";
         public bool SimulationStopped { get { return paused || defeated || victoryScreen || briefing; } }
         int Magazine { get { return weapon==0?12:24; } }
         string WeaponName { get { return weapon==0?"Pistola de pulsos":"Rifle de energía"; } }
+
+        void CreateShieldVisual()
+        {
+            Shader glassShader=Resources.Load<Shader>("EcoStackGlass");
+            if(glassShader==null)
+            {
+                Debug.LogError("No se encontró el shader EcoStackGlass para el escudo.");
+                return;
+            }
+            shieldVisual=Shape("Esfera del escudo azul",PrimitiveType.Sphere,new Vector3(0,.95f,0),new Vector3(2.2f,2.4f,2.2f),Color.cyan,player);
+            Material glass=new Material(glassShader);
+            glass.color=new Color(.06f,.46f,1f,.38f);
+            materials.Add(glass);
+            shieldVisual.GetComponent<Renderer>().sharedMaterial=glass;
+            shieldVisual.gameObject.SetActive(false);
+        }
+
+        void CreateMissileLauncher()
+        {
+            if(gun==null)
+            {
+                Debug.LogError("No se encontró el arma del jugador para el lanzamisiles.");
+                return;
+            }
+            standardGunRenderers=gun.GetComponentsInChildren<Renderer>(true);
+            missileLauncher=new GameObject("Lanzamisiles").transform;
+            missileLauncher.SetParent(gun,false);
+            missileLauncher.localPosition=new Vector3(0,.12f,.05f);
+            Transform barrel=Shape("Tubo del lanzamisiles",PrimitiveType.Cylinder,Vector3.zero,new Vector3(.34f,.44f,.34f),steel,missileLauncher);
+            barrel.localRotation=Quaternion.Euler(90,0,0);
+            Transform collar=Shape("Aro del lanzamisiles",PrimitiveType.Cylinder,new Vector3(0,0,.31f),new Vector3(.39f,.07f,.39f),new Color(1,.48f,.08f),missileLauncher);
+            collar.localRotation=Quaternion.Euler(90,0,0);
+            Shape("Aleta del lanzamisiles",PrimitiveType.Cube,new Vector3(.18f,0,-.28f),new Vector3(.17f,.07f,.23f),new Color(.85f,.18f,.08f),missileLauncher);
+            Shape("Aleta del lanzamisiles",PrimitiveType.Cube,new Vector3(-.18f,0,-.28f),new Vector3(.17f,.07f,.23f),new Color(.85f,.18f,.08f),missileLauncher);
+            Shape("Luz de boca del lanzamisiles",PrimitiveType.Sphere,new Vector3(0,0,.48f),new Vector3(.2f,.2f,.12f),Color.yellow,missileLauncher);
+            missileMuzzle=new GameObject("Boca del lanzamisiles").transform;
+            missileMuzzle.SetParent(missileLauncher,false);
+            missileMuzzle.localPosition=new Vector3(0,0,.56f);
+            missileLauncher.gameObject.SetActive(false);
+        }
+
+        void CreateHealthHearts()
+        {
+            healthHearts.Clear();
+            float[] positions={38,82,126,160};
+            for(int i=0;i<positions.Length;i++)
+            {
+                Transform heart=new GameObject("Corazón de vida flotante").transform;
+                heart.SetParent(transform,false);
+                heart.position=new Vector3(i%2==0?-.6f:.6f,1.15f,positions[i]);
+                SphereCollider trigger=heart.gameObject.AddComponent<SphereCollider>();
+                trigger.isTrigger=true;
+                trigger.radius=.55f;
+                Color red=new Color(1,.08f,.2f);
+                Transform bottom=Shape("Punta del corazón",PrimitiveType.Cube,new Vector3(0,-.08f,0),new Vector3(.38f,.38f,.18f),red,heart);
+                bottom.localRotation=Quaternion.Euler(0,0,45);
+                Shape("Lóbulo del corazón",PrimitiveType.Sphere,new Vector3(-.13f,.08f,0),new Vector3(.3f,.3f,.2f),red,heart);
+                Shape("Lóbulo del corazón",PrimitiveType.Sphere,new Vector3(.13f,.08f,0),new Vector3(.3f,.3f,.2f),red,heart);
+                healthHearts.Add(new HealthHeart {view=heart,trigger=trigger,home=heart.position,phase=i*1.7f});
+            }
+        }
+
+        void ConfigureEnemyAudio()
+        {
+            foreach(Enemy enemy in enemies)
+            {
+                AudioSource source=enemy.view.GetComponent<AudioSource>();
+                if(source==null) source=enemy.view.gameObject.AddComponent<AudioSource>();
+                source.playOnAwake=false;
+                source.loop=false;
+                source.spatialBlend=.25f;
+                source.rolloffMode=AudioRolloffMode.Linear;
+                source.minDistance=3;
+                source.maxDistance=36;
+                source.dopplerLevel=0;
+                source.volume=data.effectsVolume;
+                enemy.soundSource=source;
+                enemy.soundAt=gameTime+Random.Range(.4f,1.2f);
+            }
+        }
+
+        void PlayEnemySound(Enemy enemy,AudioClip clip,float volume)
+        {
+            if(enemy.soundSource!=null) enemy.soundSource.PlayOneShot(clip,volume);
+            else audioSource.PlayOneShot(clip,volume);
+        }
+
+        void CreateMissileVisual(Bolt bolt)
+        {
+            bolt.missileModel=new GameObject("Modelo del misil").transform;
+            bolt.missileModel.SetParent(bolt.view,false);
+            Transform body=Shape("Cuerpo del misil",PrimitiveType.Cylinder,Vector3.zero,new Vector3(.22f,.4f,.22f),new Color(.72f,.78f,.84f),bolt.missileModel);
+            body.localRotation=Quaternion.Euler(90,0,0);
+            Shape("Punta del misil",PrimitiveType.Sphere,new Vector3(0,0,.38f),new Vector3(.2f,.2f,.22f),new Color(1,.25f,.04f),bolt.missileModel);
+            Shape("Aleta del misil",PrimitiveType.Cube,new Vector3(.15f,0,-.27f),new Vector3(.15f,.07f,.25f),new Color(1,.42f,.04f),bolt.missileModel);
+            Shape("Aleta del misil",PrimitiveType.Cube,new Vector3(-.15f,0,-.27f),new Vector3(.15f,.07f,.25f),new Color(1,.42f,.04f),bolt.missileModel);
+            Shape("Aleta del misil",PrimitiveType.Cube,new Vector3(0,.15f,-.27f),new Vector3(.07f,.15f,.25f),new Color(1,.42f,.04f),bolt.missileModel);
+            Shape("Aleta del misil",PrimitiveType.Cube,new Vector3(0,-.15f,-.27f),new Vector3(.07f,.15f,.25f),new Color(1,.42f,.04f),bolt.missileModel);
+            Shape("Escape del misil",PrimitiveType.Sphere,new Vector3(0,0,-.42f),new Vector3(.14f,.14f,.3f),new Color(1,.35f,.02f),bolt.missileModel);
+            if(missileTrailMaterial==null)
+            {
+                Shader glassShader=Resources.Load<Shader>("EcoStackGlass");
+                if(glassShader==null) Debug.LogError("No se encontró el shader EcoStackGlass para la estela del misil.");
+                else
+                {
+                    missileTrailMaterial=new Material(glassShader);
+                    missileTrailMaterial.color=new Color(1,.32f,.03f,.72f);
+                    materials.Add(missileTrailMaterial);
+                }
+            }
+            bolt.missileTrail=bolt.view.gameObject.AddComponent<TrailRenderer>();
+            bolt.missileTrail.time=.3f;
+            bolt.missileTrail.widthMultiplier=.14f;
+            bolt.missileTrail.minVertexDistance=.04f;
+            if(missileTrailMaterial!=null) bolt.missileTrail.sharedMaterial=missileTrailMaterial;
+            bolt.missileTrail.enabled=false;
+        }
+
+        void ShowMissileLauncher()
+        {
+            if(missileLauncher==null) return;
+            foreach(Renderer renderer in standardGunRenderers)
+                if(renderer!=null) renderer.enabled=false;
+            missileLauncher.gameObject.SetActive(true);
+            missileLauncherUntil=gameTime+.85f;
+        }
+
+        void UpdateWeaponVisuals()
+        {
+            if(missileLauncher==null || !missileLauncher.gameObject.activeSelf || gameTime<missileLauncherUntil) return;
+            missileLauncher.gameObject.SetActive(false);
+            foreach(Renderer renderer in standardGunRenderers)
+                if(renderer!=null) renderer.enabled=true;
+        }
 
         void StartCombat()
         {
@@ -108,7 +260,7 @@ namespace EcoStack
 
         void CombatInput()
         {
-            bool fire=false, emp=false, reload=false, dash=false, one=false, two=false;
+            bool fire=false, emp=false, reload=false, dash=false, shield=false, missile=false, one=false, two=false;
             Vector2 pointer=new Vector2(Screen.width*.5f,Screen.height*.5f);
 #if ENABLE_INPUT_SYSTEM
             if(Mouse.current!=null)
@@ -121,6 +273,8 @@ namespace EcoStack
             {
                 reload=Keyboard.current[(Key)data.reloadBinding].wasPressedThisFrame;
                 dash=Keyboard.current[(Key)data.dashBinding].wasPressedThisFrame;
+                shield=Keyboard.current[(Key)data.shieldBinding].wasPressedThisFrame;
+                missile=Keyboard.current[(Key)data.missileBinding].wasPressedThisFrame;
                 one=Keyboard.current[(Key)data.weaponOneBinding].wasPressedThisFrame;
                 two=Keyboard.current[(Key)data.weaponTwoBinding].wasPressedThisFrame;
                 emp |= Keyboard.current[(Key)data.pulseBinding].wasPressedThisFrame;
@@ -128,6 +282,7 @@ namespace EcoStack
 #else
             pointer=Input.mousePosition; fire=Input.GetMouseButton(0); emp=Input.GetMouseButtonDown(1);
             reload=Input.GetKeyDown((KeyCode)data.reloadBinding); dash=Input.GetKeyDown((KeyCode)data.dashBinding);
+            shield=Input.GetKeyDown((KeyCode)data.shieldBinding); missile=Input.GetKeyDown((KeyCode)data.missileBinding);
             emp |= Input.GetKeyDown((KeyCode)data.pulseBinding);
             one=Input.GetKeyDown((KeyCode)data.weaponOneBinding); two=Input.GetKeyDown((KeyCode)data.weaponTwoBinding);
 #endif
@@ -152,16 +307,17 @@ namespace EcoStack
             if(reloadAt>0 && gameTime>=reloadAt) { ammunition[weapon]=Magazine; reloadAt=0; }
             if(reload && ammunition[weapon]<Magazine && reloadAt==0) reloadAt=gameTime+1.4f;
             if(dash && gameTime>=nextDash) { dashUntil=gameTime+.28f; nextDash=gameTime+3; }
-            if(InSanctuary) return;
-            if(emp && energy>=40)
+            if(InSanctuary) { queuedAbility=-1; return; }
+            if(queuedAbility>=0)
             {
-                energy-=40;
-                foreach(Enemy e in enemies)
-                    if(!e.dead && Vector3.Distance(e.view.position,player.position)<10 && VisibleFrom(player.position+Vector3.up,e.view.position))
-                    { e.stunUntil=gameTime+3; e.warning=false; e.warningLight.gameObject.SetActive(false); DamageEnemy(e,55); }
-                Pulse(player.position+Vector3.up,Color.cyan,4);
-                audioSource.PlayOneShot(blastSound,.25f);
+                int selected=queuedAbility;
+                queuedAbility=-1;
+                fire=false;
+                UseAbilitySlot(selected,true);
             }
+            if(shield) ActivateShield();
+            if(missile) FireMissile();
+            if(emp) ActivatePulse();
             if(fire && gameTime>=nextShot && reloadAt==0)
             {
                 if(ammunition[weapon]==0) { reloadAt=gameTime+1.4f; return; }
@@ -170,9 +326,84 @@ namespace EcoStack
                 int damage=WeaponDamage(weapon,data.weaponLevel);
                 Launch(muzzle.position,(aimPoint-muzzle.position).normalized*42,damage,false);
                 Pulse(muzzle.position,Color.cyan,.24f);
-                audioSource.PlayOneShot(shotSound,.12f);
+                audioSource.PlayOneShot(shotSound,.7f);
                 cameraShake=Mathf.Max(cameraShake,weapon==0?.16f:.08f);
             }
+        }
+
+        void FireMissile(bool useNearestTarget=false)
+        {
+            if(InSanctuary) { Notify("Las habilidades no se pueden usar en el santuario."); return; }
+            if(gameTime<nextMissile) { Notify("El misil todavía se está recargando."); return; }
+            Enemy target=null;
+            float closestToAim=useNearestTarget?float.MaxValue:8f;
+            float nearestDistance=float.MaxValue;
+            foreach(Enemy enemy in enemies)
+            {
+                if(enemy.dead || !VisibleFrom(player.position+Vector3.up,enemy.view.position)) continue;
+                if(useNearestTarget)
+                {
+                    float playerDistance=Vector3.Distance(player.position,enemy.view.position);
+                    if(playerDistance<nearestDistance)
+                    {
+                        nearestDistance=playerDistance;
+                        target=enemy;
+                    }
+                }
+                else
+                {
+                    float aimDistance=Vector3.Distance(enemy.view.position,aimPoint);
+                    if(aimDistance<closestToAim)
+                    {
+                        closestToAim=aimDistance;
+                        target=enemy;
+                    }
+                }
+            }
+            if(target==null) { Notify("Apunta a un enemigo para lanzar el misil."); return; }
+            if(energy<30) { Notify("Energía insuficiente para el misil (30)."); return; }
+            energy-=30;
+            nextMissile=gameTime+5;
+            ShowMissileLauncher();
+            Transform launchPoint=missileMuzzle!=null?missileMuzzle:muzzle;
+            Vector3 direction=(target.view.position-launchPoint.position).normalized;
+            Launch(launchPoint.position,direction*24,140,false,target,true);
+            audioSource.PlayOneShot(missileSound,.35f);
+            Notify("Lanzamisiles equipado: misil guiado lanzado.");
+        }
+
+        void ActivateShield()
+        {
+            if(InSanctuary) { Notify("Las habilidades no se pueden usar en el santuario."); return; }
+            if(gameTime<nextShield) { Notify("El escudo todavía se está recargando."); return; }
+            if(energy<20) { Notify("Energía insuficiente para el escudo (20)."); return; }
+            energy-=20;
+            shieldUntil=gameTime+5;
+            nextShield=gameTime+10;
+            if(shieldVisual!=null) shieldVisual.gameObject.SetActive(true);
+            Pulse(player.position+Vector3.up,Color.cyan,2);
+            audioSource.PlayOneShot(shieldSound,.85f);
+            Notify("Escudo activo durante 5 segundos.");
+        }
+
+        void ActivatePulse()
+        {
+            if(InSanctuary) { Notify("Las habilidades no se pueden usar en el santuario."); return; }
+            if(energy<40) { Notify("Energía insuficiente para el pulso EMP (40)."); return; }
+            energy-=40;
+            foreach(Enemy enemy in enemies)
+                if(!enemy.dead && Vector3.Distance(enemy.view.position,player.position)<10 && VisibleFrom(player.position+Vector3.up,enemy.view.position))
+                { enemy.stunUntil=gameTime+3; enemy.warning=false; enemy.warningLight.gameObject.SetActive(false); DamageEnemy(enemy,55); }
+            Pulse(player.position+Vector3.up,Color.cyan,4);
+            audioSource.PlayOneShot(blastSound,.35f);
+            Notify("Pulso EMP activado.");
+        }
+
+        void UseAbilitySlot(int slot,bool fromHotbar=false)
+        {
+            if(slot==0) ActivateShield();
+            else if(slot==1) FireMissile(fromHotbar);
+            else if(slot==2) ActivatePulse();
         }
 
         void BeginRebind(int binding)
@@ -208,7 +439,7 @@ namespace EcoStack
 
         void SetCapturedBinding(int key)
         {
-            for(int i=0;i<10;i++)
+            for(int i=0;i<12;i++)
                 if(i!=pendingRebind && GetBinding(i)==key)
                 {
                     rebindMessage="Esa tecla ya está asignada. Prueba otra.";
@@ -234,7 +465,9 @@ namespace EcoStack
                 case 6: return data.dashBinding;
                 case 7: return data.pulseBinding;
                 case 8: return data.weaponOneBinding;
-                default: return data.weaponTwoBinding;
+                case 9: return data.weaponTwoBinding;
+                case 10: return data.shieldBinding;
+                default: return data.missileBinding;
             }
         }
 
@@ -251,7 +484,9 @@ namespace EcoStack
                 case 6: data.dashBinding=key; break;
                 case 7: data.pulseBinding=key; break;
                 case 8: data.weaponOneBinding=key; break;
-                default: data.weaponTwoBinding=key; break;
+                case 9: data.weaponTwoBinding=key; break;
+                case 10: data.shieldBinding=key; break;
+                default: data.missileBinding=key; break;
             }
         }
 
@@ -292,7 +527,18 @@ namespace EcoStack
         }
         void TickCombat(float dt)
         {
-            energy=Mathf.Min(100,energy+12*dt);
+            energy=Mathf.Min(100,energy+10*dt);
+            UpdateWeaponVisuals();
+            if(shieldVisual!=null)
+            {
+                bool shieldActive=gameTime<shieldUntil && !defeated;
+                if(shieldVisual.gameObject.activeSelf!=shieldActive) shieldVisual.gameObject.SetActive(shieldActive);
+                if(shieldActive)
+                {
+                    float pulse=1+Mathf.Sin(gameTime*8)*.035f;
+                    shieldVisual.localScale=new Vector3(2.2f,2.4f,2.2f)*pulse;
+                }
+            }
             damageFlash=Mathf.Lerp(damageFlash,0,8*dt);
             hitFlash=Mathf.Lerp(hitFlash,0,10*dt);
             if(InSanctuary)
@@ -303,11 +549,32 @@ namespace EcoStack
             foreach(Transform kit in medicalPickups)
                 if(kit.gameObject.activeSelf && health<100 && Vector3.Distance(player.position+Vector3.up*.6f,kit.position)<1.4f)
                 { health=Mathf.Min(100,health+35); kit.gameObject.SetActive(false); Notify("Botiquín: +35 de vida."); }
+            foreach(HealthHeart heart in healthHearts)
+            {
+                if(!heart.view.gameObject.activeSelf) continue;
+                heart.view.position=heart.home+Vector3.up*Mathf.Sin(gameTime*2.7f+heart.phase)*.18f;
+                heart.view.Rotate(0,55*dt,0,Space.World);
+                float contactDistance=controller.radius+heart.trigger.radius;
+                if(Vector3.Distance(controller.bounds.center,heart.view.position)<=contactDistance)
+                {
+                    int recovered=Mathf.Min(25,100-Mathf.RoundToInt(health));
+                    health+=recovered;
+                    heart.view.gameObject.SetActive(false);
+                    Pulse(heart.view.position,Color.red,.7f);
+                    audioSource.PlayOneShot(pickupSound,.3f);
+                    Notify(recovered>0?"Corazón recogido: +"+recovered+" de vida.":"Corazón recogido; vida al máximo.");
+                }
+            }
             foreach(Enemy e in enemies)
             {
                 if(e.dead) continue;
                 if(e.stunUntil>gameTime) continue;
                 float range=Vector3.Distance(player.position,e.view.position);
+                if(range<24 && gameTime>=e.soundAt)
+                {
+                    PlayEnemySound(e,e.kind==1?droneSound:robotSound,1f);
+                    e.soundAt=gameTime+Random.Range(2.2f,3.8f);
+                }
                 if(InSanctuary)
                 {
                     e.warning=false; e.warningLight.gameObject.SetActive(false);
@@ -348,11 +615,13 @@ namespace EcoStack
                 {
                     e.warning=true; e.target=target; e.fireAt=gameTime+(e.kind==3?.9f:.7f);
                     e.warningLight.gameObject.SetActive(true);
+                    PlayEnemySound(e,e.kind==1?droneSound:robotSound,.9f);
                 }
                 if(e.warning && gameTime>=e.fireAt)
                 {
                     e.warning=false; e.warningLight.gameObject.SetActive(false);
                     e.attackAt=gameTime+(e.kind==3 && e.health<e.maximum/2?1.1f:2.2f);
+                    PlayEnemySound(e,e.kind==1?droneShotSound:robotShotSound,1f);
                     Vector3 direction=(e.target-e.view.position).normalized;
                     int spread=e.kind==3?1:0;
                     for(int n=-spread;n<=spread;n++)
@@ -377,10 +646,10 @@ namespace EcoStack
                 Save();
             }
         }
-        void Launch(Vector3 origin,Vector3 velocity,int damage,bool hostile)
+        void Launch(Vector3 origin,Vector3 velocity,int damage,bool hostile,Enemy target=null,bool missile=false)
         {
-            Color color=hostile?new Color(1,.2f,.05f):Color.cyan;
-            string name=hostile?"Luz proyectil enemigo":"Luz pulso del jugador";
+            Color color=hostile?new Color(1,.2f,.05f):missile?new Color(1,.55f,.08f):Color.cyan;
+            string name=hostile?"Luz proyectil enemigo":missile?"Misil guiado":"Luz pulso del jugador";
             Bolt bolt=boltPool.Count>0?boltPool.Pop():new Bolt
             {
                 view=Shape(name,PrimitiveType.Sphere,origin,new Vector3(.17f,.17f,.45f),color,transform)
@@ -388,19 +657,35 @@ namespace EcoStack
             Transform view=bolt.view;
             view.name=name;
             view.GetComponent<Renderer>().sharedMaterial=SurfaceFor(name,color);
-            view.localScale=new Vector3(.17f,.17f,.45f);
+            if(missile && bolt.missileModel==null) CreateMissileVisual(bolt);
+            view.GetComponent<Renderer>().enabled=!missile;
+            if(bolt.missileModel!=null) bolt.missileModel.gameObject.SetActive(missile);
+            if(bolt.missileTrail!=null)
+            {
+                bolt.missileTrail.Clear();
+                bolt.missileTrail.enabled=missile;
+            }
+            view.localScale=missile?Vector3.one:new Vector3(.17f,.17f,.45f);
             view.position=origin;
             view.rotation=Quaternion.LookRotation(velocity);
             view.gameObject.SetActive(true);
             bolt.velocity=velocity;
             bolt.damage=damage;
             bolt.hostile=hostile;
+            bolt.missile=missile;
+            bolt.target=target;
             bolt.expires=gameTime+4;
             bolts.Add(bolt);
         }
         void RecycleBolt(Bolt bolt)
         {
             bolt.view.gameObject.SetActive(false);
+            if(bolt.missileTrail!=null)
+            {
+                bolt.missileTrail.Clear();
+                bolt.missileTrail.enabled=false;
+            }
+            bolt.target=null;
             boltPool.Push(bolt);
         }
         // Segment/sphere intersection prevents fast projectiles skipping small targets.
@@ -419,7 +704,10 @@ namespace EcoStack
         {
             for(int i=bolts.Count-1;i>=0;i--)
             {
-                Bolt b=bolts[i]; Vector3 a=b.view.position, end=a+b.velocity*dt;
+                Bolt b=bolts[i];
+                if(b.missile && b.target!=null && !b.target.dead)
+                    b.velocity=(b.target.view.position-b.view.position).normalized*24;
+                Vector3 a=b.view.position, end=a+b.velocity*dt;
                 float length=Vector3.Distance(a,end), first=2; Enemy victim=null; bool playerHit=false;
                 if(gameTime>=b.expires) { bolts.RemoveAt(i); RecycleBolt(b); continue; }
                 first=ClosestWorldHitFraction(a,b.velocity.normalized,length);
@@ -440,8 +728,15 @@ namespace EcoStack
                 if(first<=1)
                 {
                     if(playerHit) TakeDamage(b.damage,"Proyectil enemigo");
-                    if(victim!=null) DamageEnemy(victim,b.damage);
-                    Pulse(Vector3.Lerp(a,end,first),b.hostile?Color.yellow:Color.cyan,.25f);
+                    Vector3 impact=Vector3.Lerp(a,end,first);
+                    if(b.missile)
+                    {
+                        foreach(Enemy enemy in enemies)
+                            if(!enemy.dead && Vector3.Distance(enemy.view.position,impact)<5)
+                                DamageEnemy(enemy,enemy==victim?b.damage:70);
+                    }
+                    else if(victim!=null) DamageEnemy(victim,b.damage);
+                    Pulse(impact,b.hostile?Color.yellow:b.missile?new Color(1,.55f,.08f):Color.cyan,b.missile?1.2f:.25f);
                     bolts.RemoveAt(i); RecycleBolt(b);
                 }
                 else b.view.position=end;
@@ -499,6 +794,13 @@ namespace EcoStack
         {
             if(defeated || InSanctuary || gameTime<damageUntil || gameTime<dashUntil) return;
             damageUntil=gameTime+.85f;
+            if(gameTime<shieldUntil)
+            {
+                cameraShake=.12f;
+                audioSource.PlayOneShot(shieldSound,.5f);
+                Pulse(player.position+Vector3.up,Color.cyan,.7f);
+                return;
+            }
             damageFlash=1;
             cameraShake=.28f;
             audioSource.PlayOneShot(hitSound,.2f);
@@ -510,6 +812,7 @@ namespace EcoStack
             if(health<=0)
             {
                 defeated=true; defeatCause=cause; data.coins=Mathf.Max(0,data.coins-10); Save();
+                PlayDefeatMusic();
             }
         }
         void RetryCombat()
@@ -518,18 +821,30 @@ namespace EcoStack
             controller.enabled=false;
             player.position=checkpoint?sanctuaryRespawn:playerStart;
             controller.enabled=true; verticalSpeed=0;
+            PlayBackgroundMusic();
             Notify("Reintento: animales rescatados y mejoras conservados. Enemigos reiniciados.");
         }
         void ResetCombat(bool fresh)
         {
             health=100; energy=100; ammunition[0]=12; ammunition[1]=24;
             defeated=false; victoryScreen=false; paused=false; reloadAt=0; nextShot=0; nextDash=0; dashUntil=0;
+            shieldUntil=0; nextShield=0; nextMissile=0;
+            missileLauncherUntil=0;
+            if(shieldVisual!=null) shieldVisual.gameObject.SetActive(false);
+            if(missileLauncher!=null)
+            {
+                missileLauncher.gameObject.SetActive(false);
+                foreach(Renderer renderer in standardGunRenderers)
+                    if(renderer!=null) renderer.enabled=true;
+            }
             damageUntil=gameTime+2; bossDefeated=false; missionAwarded=false;
             foreach(Bolt b in bolts) RecycleBolt(b); bolts.Clear();
             foreach(Flash f in flashes) RecycleFlash(f); flashes.Clear();
             foreach(Enemy e in enemies)
-            { e.health=e.maximum; e.dead=false; e.warning=false; e.stunUntil=0; e.attackAt=gameTime+2; e.view.position=e.home; e.view.gameObject.SetActive(true); e.warningLight.gameObject.SetActive(false); }
+            { e.health=e.maximum; e.dead=false; e.warning=false; e.stunUntil=0; e.attackAt=gameTime+2; e.soundAt=gameTime+Random.Range(.2f,1f); e.view.position=e.home; e.view.gameObject.SetActive(true); e.warningLight.gameObject.SetActive(false); }
             foreach(Transform kit in medicalPickups) kit.gameObject.SetActive(true);
+            foreach(HealthHeart heart in healthHearts) heart.view.gameObject.SetActive(true);
+            queuedAbility=-1;
             if(fresh) { sessionRescues=0; destroyed=0; checkpoint=false; briefing=true; }
         }
     }
